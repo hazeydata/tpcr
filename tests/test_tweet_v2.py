@@ -665,8 +665,10 @@ class Cards(unittest.TestCase):
         fc = {"MK": 15.0, "EP": 15.0, "HS": 15.0, "AK": 30.0}
         self.assertEqual(self.c.forecast_headline(fc, S), "Animal Kingdom busy")
         _, html, alt = self.c.forecast_html(D, fc, S)
-        self.assertIn('<div class="k">Wednesday, Oct 28</div>', html)
-        self.assertIn("shared scale, 10–35", html)
+        # Option A: the kicker is a positioned div with class "k" and the inline style, text exactly the date
+        self.assertRegex(html, r'<div class="k" style="[^"]*">Wednesday, Oct 28</div>')
+        self.assertIn("shared 10–35 scale", alt)
+        self.assertIn("shaded box = park's normal range", html)
         self.assertNotIn("Today", html)
         self.assertNotIn("today", html)
         self.assertLessEqual(len(alt), self.c.ALT_MAX)
@@ -678,7 +680,7 @@ class Cards(unittest.TestCase):
         self.assertEqual(self.c.forecast_headline(fc, self.S), "Magic Kingdom busy, Animal Kingdom quiet")
         import tweet_copy
         m = self.c.meta(D, {"MK": 15.0, "EP": 5.0, "HS": 5.0, "AK": 15.0}, self.S, {}, "x")
-        self.assertEqual(tweet_copy.forecast_text(m).split("\n")[1], "EPCOT and Hollywood Studios quieter than normal. Other parks normal.")
+        self.assertEqual(tweet_copy.forecast_text(m).split("\n")[1], "EPCOT and Hollywood Studios quieter than normal.")
 
     def test_closed_row_and_exclusions(self):
         """AC 1-2, 8, 10, 11: Closed row with no value; closed park never picked or a tie partner; unknown never Closed."""

@@ -3,6 +3,14 @@
 Locked design from tpcr-meta PR #12 (`cycles/2026-10-24-forecast-tweet-theme/`). Go-live cycle:
 tpcr-meta `cycles/2026-10-26-tweet-v2-golive/`. Closed row: `cycles/2026-10-26-tweet-v2-closed-row/`.
 
+## Forecast card layout (Option A)
+Approved by Fred Dec 16 2026, 6:26 PM ET ("Approve and switch"). Text is at least 44 CSS px (33 px at 1200 wide). Each park row has
+the park name, its forecast WTI and a wide horizontal plot with a shaded box for the park's own normal range on a shared 10–35 scale,
+with tick labels along the bottom (axis note "shaded box = park's normal range"). The qualifier sits under the park name (class
+`pqual`) only when it is `Quieter than normal` or `Busier than normal`. The standalone `Normal` qualifier is dropped: a normal park
+has no qualifier line, the name is centred in its row, and the alt text omits it. `Closed` rows are kept. The animation
+(`anim_forecast.js`) builds up the same Option A elements. `tests/test_tweet_v2_option_a.py` covers the card and the tweet text.
+
 ## Timing rule
 Fred: "we never post about today... always posting about tomorrow or yesterday".
 For park day D:
@@ -183,12 +191,15 @@ A parallel transition. The window lives only in `config/tweet_format.json` (read
 Forecast, three lines:
 ```
 WDW Crowd FORECAST: Wed, Oct 28
-Animal Kingdom busier than normal. Other parks normal.
+Animal Kingdom busier than normal.
 #WDW #DisneyWorld #WaitTimes
 ```
-Line 2 uses each park's card label, in order MK, EP, HS, AK: parks `busier than normal`, then `quieter than normal`, then `closed`,
-then the rest. One normal park left is named (`Animal Kingdom normal.`), two or more are `Other parks normal.`; no busier, quieter or
-closed park gives `All four parks normal.` Every park closed: no post.
+Line 2 uses each park's card label, in order MK, EP, HS, AK: parks `busier than normal`, then `quieter than normal`, then `closed`.
+Chief copy call (Dec 16 2026, TPCR-X-LAYOUT-2026-12-16): the standalone label `Normal` (exact match on the label, never
+the "than normal" forms) is dropped, so there is no `<Park> normal.` or `Other parks normal.` part. `Quieter than normal`,
+`Busier than normal` and `Closed` are kept, e.g. `Magic Kingdom and Hollywood Studios busier than normal. EPCOT quieter than normal.`
+or `Hollywood Studios closed.` When no park is busier, quieter or closed (every park normal) there is nothing to list, so line 2 is the
+headline sentence `All four parks normal.` (never empty). Every park closed: no post.
 
 Observed reply:
 ```

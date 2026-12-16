@@ -38,18 +38,18 @@ class TweetText(unittest.TestCase):
 
     def test_forecast_mixed(self):
         self.assertEqual(self.fc_text({"MK": 15.0, "EP": 15.0, "HS": 15.0, "AK": 25.0}).split("\n")[1],
-                         "Animal Kingdom busier than normal. Other parks normal.")
+                         "Animal Kingdom busier than normal.")
         self.assertEqual(self.fc_text({"MK": 25.0, "EP": 5.0, "HS": 25.0, "AK": 15.0}).split("\n")[1],
-                         "Magic Kingdom and Hollywood Studios busier than normal. EPCOT quieter than normal. Animal Kingdom normal.")
+                         "Magic Kingdom and Hollywood Studios busier than normal. EPCOT quieter than normal.")
         self.assertEqual(self.fc_text({"MK": 25.0, "EP": 25.0, "HS": 25.0, "AK": 5.0}).split("\n")[1],
                          "Magic Kingdom, EPCOT and Hollywood Studios busier than normal. Animal Kingdom quieter than normal.")
 
     def test_forecast_closed_park(self):
         fc = {"MK": 15.0, "EP": 15.0, "HS": None, "AK": 15.0}
-        self.assertEqual(self.fc_text(fc, {"HS": "closed"}).split("\n")[1], "Hollywood Studios closed. Other parks normal.")
+        self.assertEqual(self.fc_text(fc, {"HS": "closed"}).split("\n")[1], "Hollywood Studios closed.")
         fc = {"MK": 5.0, "EP": None, "HS": None, "AK": 15.0}
         self.assertEqual(self.fc_text(fc, {"EP": "closed", "HS": "closed"}).split("\n")[1],
-                         "Magic Kingdom quieter than normal. EPCOT and Hollywood Studios closed. Animal Kingdom normal.")
+                         "Magic Kingdom quieter than normal. EPCOT and Hollywood Studios closed.")
         self.assertIsNone(self.fc_text({p: None for p in S}, {p: "closed" for p in S}))
 
     def test_observed_mixed(self):
