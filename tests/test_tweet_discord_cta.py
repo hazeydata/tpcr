@@ -94,17 +94,30 @@ class Texts(unittest.TestCase):
                     self.assertEqual(tc.weighted_len(a), old.weighted_len(a))
         self.assertGreater(n, 1000)
 
-    def test_forecast_identical_to_origin_main(self):
+    def test_forecast_differs_from_origin_main_only_by_dropped_normal(self):
+        """Option A: only standalone "<Park> normal." / "Other parks normal." sentences are dropped; no Discord text."""
+        import re
         old = origin_main_copy()
         S = {p: [10.0, 20.0] for p in ("MK", "EP", "HS", "AK")}
         try:
             import cards
         except ImportError:
             self.skipTest("cards deps (pandas) not installed")
+
+        def expected(text):
+            head, line2, tail = text.split("\n")
+            kept = [x.strip() for x in re.findall(r"[^.]+\.", line2)
+                    if not (x.endswith(" normal.") and not x.endswith(" than normal."))]
+            return "\n".join([head, " ".join(kept) or "All four parks normal.", tail])
+
+        differs = 0
         for combo in itertools.product((5.0, 15.0, 25.0), repeat=4):
             m = cards.meta("2026-10-28", dict(zip(S, combo)), S, None, "x")
-            self.assertEqual(tc.forecast_text(m), old.forecast_text(m))
-            self.assertNotIn("discord", tc.forecast_text(m).lower())
+            new_text, old_text = tc.forecast_text(m), old.forecast_text(m)
+            self.assertNotIn("discord", new_text.lower())
+            self.assertEqual(new_text, expected(old_text))
+            differs += new_text != old_text
+        self.assertGreater(differs, 0)
 
     def test_url_rule_is_noop_for_url_free_text(self):
         old = origin_main_copy()

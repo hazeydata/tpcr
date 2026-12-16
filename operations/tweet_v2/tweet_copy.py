@@ -39,18 +39,14 @@ def _fit(t):
 
 
 def forecast_summary(labels):
-    """labels = {park: card label} in MK, EP, HS, AK order. Busier parks, then quieter, then closed, then the rest:
-    one normal park left is named, two or more are "Other parks normal", none normal anywhere is "All four parks normal"."""
+    """labels = {park: card label} in MK, EP, HS, AK order. Busier parks, then quieter, then closed.
+    Option A: the standalone label "Normal" (exact match, never "... than normal") is never listed, so there is no
+    "<Park> normal." / "Other parks normal." part. If there is no busier/quieter/closed part at all (every park
+    normal) the headline sentence "All four parks normal." is the line, so line 2 is never empty. Closed parks
+    count as a part, so "Hollywood Studios closed." stands alone even when every open park is normal."""
     parts = [f"{_names([p for p, q in labels.items() if q == lab])} {lab.lower()}."
              for lab in ("Busier than normal", "Quieter than normal", "Closed") if lab in labels.values()]
-    normal = [p for p, q in labels.items() if q == "Normal"]
-    if not parts:
-        return "All four parks normal."
-    if len(normal) == 1:
-        parts.append(f"{normal[0]} normal.")
-    elif normal:
-        parts.append("Other parks normal.")
-    return " ".join(parts)
+    return " ".join(parts) if parts else "All four parks normal."
 
 
 def forecast_text(m):

@@ -164,26 +164,85 @@ def reply_headline(fc, ob, status=None):
     return f"{WORD[on]} parks on target. {N[t]} {x} {lh}"
 
 
+# Option A forecast layout (Fred, Dec 16 2026, 5:49 PM ET): larger type (min 44 CSS px = 33 px at 1200 width), the
+# qualifier under the park name, and wide horizontal normal-range plots on a shared 10-35 scale labelled at the bottom.
+# The standalone "Normal" qualifier is dropped (implied); every other qualifier ("Quieter than normal", "Busier than
+# normal", ...) is kept. A row without a qualifier centres the park name vertically.
+A_L, A_R = 48, 1552
+A_PX0, A_PW = 800, 752          # plot panel: left edge and width
+A_TOP0, A_RH = 262, 144         # first row top, row height
+A_LO, A_HI = 10, 35
+A_TICKS = [10, 15, 20, 25, 30, 35]
+A_LAB = "#A9B8CC"; A_PINK = "#D48BB6"
+
+
+def _a_txt(x, y, s, fs, color="#E8EDF4", weight=None, mono=False, anchor="start", extra="", cls=""):
+    pos = f"left:{x}px" if anchor == "start" else (f"right:{1600 - x}px" if anchor == "end" else f"left:{x}px;transform:translateX(-50%)")
+    c = f' class="{cls}"' if cls else ""
+    mono_css = "font-family:'Geist Mono',monospace;" if mono else ""
+    wt = f"font-weight:{weight};" if weight else ""
+    return (f'<div{c} style="position:absolute;margin:0;{pos};top:{y}px;font-size:{fs}px;color:{color};white-space:nowrap;'
+            f'{mono_css}{wt}{extra}">{s}</div>')
+
+
+def _a_hline(y, cls=""):
+    c = f' class="{cls}"' if cls else ""
+    return f'<div{c} style="position:absolute;margin:0;left:{A_L}px;right:{1600 - A_R}px;top:{y}px;border-top:2px solid #22324A"></div>'
+
+
 def forecast_html(D, fc, S, status=None):
     status = status or {}; cl = [p for p in P if status.get(p) == "closed"]
     d = dt.date.fromisoformat(D); title = forecast_headline(fc, S, status)
-    X = lambda v: (v - 10) / 25 * 300
-    rows = ""
-    for p in P:
-        if p in cl:
-            rows += f'<div class="r closed"><div style="font-size:42px;font-weight:600;white-space:nowrap">{N[p]}</div><div style="font-size:42px;color:#9FB0C6">Closed</div><div></div><div></div></div>'; continue
-        v = fc[p]; qq = qual(S, p, v); hi = qq != "Normal"
-        bar = (f'<svg width="300" height="34" style="overflow:visible"><line x1="0" x2="300" y1="17" y2="17" stroke="#22324A" stroke-width="2"/><rect x="{X(S[p][0]):.1f}" y="7" width="{X(S[p][1])-X(S[p][0]):.1f}" height="20" rx="3" fill="#E8EDF4" fill-opacity="0.12" stroke="#5A6B85"/>'
-               + f'<circle cx="{X(v):.1f}" cy="17" r="8" fill="{"#994879" if hi else "#BD73A0"}"/>' + '</svg>')
-        num = f'<span class="m" style="font-size:72px;font-weight:600;color:{"#fff" if hi else "#E8EDF4"}">{v:.1f}</span>'
-        rows += (f'<div class="r"><div style="font-size:42px;font-weight:600;white-space:nowrap">{N[p]}</div><div>{num}</div>'
-                 f'<div style="font-size:32px;white-space:nowrap;color:{"#BD73A0" if hi else "#9FB0C6"}{";font-weight:600" if hi else ""}">{qq}</div><div>{bar}</div></div>')
+    X = lambda v: (v - A_LO) / (A_HI - A_LO) * A_PW
+    o = [f'<html><head>{font_style()}{CSS}</style></head><body>']
     kick = d.strftime('%A, %b %-d')
-    sub = '<div style="display:grid;grid-template-columns:420px 230px 380px 1fr;font-size:22px;color:#7C8CA3;margin-bottom:6px"><span></span><span class="m">WTI forecast</span><span></span><span>shared scale, 10–35</span></div>'
-    html = f'<html><head>{font_style()}{FCSS}</head><body><div class="k">{kick}</div><div class="h">{title or ""}</div>{sub}{rows}<div class="brand">TPCR · HazeyData</div></body></html>'
-    pr = "; ".join(f"{N[p]} closed. No forecast shown" if p in cl else f"{N[p]} {fc[p]:.1f}, {qual(S,p,fc[p])} (normal range {S[p][0]:.1f}–{S[p][1]:.1f})" for p in P)
-    alt = (f"{title + ': ' if title else ''}TPCR Wait Time Index (WTI) forecast, {kick}. Each park shows its forecast WTI, a one-word qualifier and a small bar "
-           f"for its normal range (middle half of its days since Jan 2022) on a 10–35 scale. {pr}.")
+    o.append(_a_txt(A_L, 30, kick, 44, "#9FB0C6", cls="k"))
+    o.append(_a_txt(A_L, 84, title or "", 68, weight=700, cls="h"))
+    o.append(_a_txt(A_R, 36, "TPCR · HazeyData", 44, "#9FB0C6", anchor="end", cls="brand"))
+    o.append(_a_txt(470, 204, "WTI forecast", 44, A_LAB, mono=True, cls="sub"))
+    o.append(_a_txt(A_R, 204, "shaded box = park's normal range", 44, A_LAB, anchor="end", cls="sub"))
+    for i, p in enumerate(P):
+        rt = A_TOP0 + i * A_RH
+        o.append(_a_hline(rt, "rl"))
+        if p in cl:
+            o.append(f'<div class="r closed" data-park="{p}">'
+                     + _a_txt(A_L, rt + A_RH / 2, N[p], 50, weight=600, extra="transform:translateY(-50%)", cls="pname")
+                     + _a_txt(540, rt + A_RH / 2, "Closed", 50, "#9FB0C6", extra="transform:translateY(-50%)", cls="pclosed")
+                     + '</div>')
+            continue
+        v = fc[p]; qq = qual(S, p, v); hi = qq != "Normal"
+        row = [f'<div class="r" data-park="{p}">']
+        if qq == "Normal":
+            row.append(_a_txt(A_L, rt + A_RH / 2, N[p], 50, weight=600, extra="transform:translateY(-50%)", cls="pname"))
+        else:
+            row.append(_a_txt(A_L, rt + 14, N[p], 50, weight=600, cls="pname"))
+            row.append(_a_txt(A_L, rt + 80, qq, 44, A_PINK, 600, cls="pqual"))
+        row.append(_a_txt(540, rt + 24, f"{v:.1f}", 80, "#fff" if hi else "#E8EDF4", 600, mono=True, cls="pval"))
+        ph = 100; cy = ph / 2
+        dot = "#994879" if hi else "#BD73A0"
+        svg = (f'<svg class="pplot" width="{A_PW}" height="{ph}" style="position:absolute;left:{A_PX0}px;top:{rt + A_RH / 2 - ph / 2}px;overflow:visible">'
+               f'<line class="ptrack" x1="0" x2="{A_PW}" y1="{cy}" y2="{cy}" stroke="#2A3A52" stroke-width="4"/>'
+               f'<rect class="pbox" x="{X(S[p][0]):.1f}" y="{cy - 32:.1f}" width="{X(S[p][1]) - X(S[p][0]):.1f}" height="64" rx="6" '
+               f'fill="rgba(232,237,244,0.14)" stroke="#7C8CA3" stroke-width="3"/>'
+               f'<circle class="pdot" cx="{X(v):.1f}" cy="{cy}" r="22" fill="{dot}" stroke="#0F1B2D" stroke-width="4"/>'
+               '</svg>')
+        row.append(svg)
+        row.append('</div>')
+        o.append("".join(row))
+    bot = A_TOP0 + 4 * A_RH
+    o.append(_a_hline(bot, "scale"))
+    for t in A_TICKS:
+        o.append(_a_txt(min(A_PX0 + (t - A_LO) / (A_HI - A_LO) * A_PW, A_R - 27), bot + 4, str(t), 44, A_LAB, mono=True, anchor="middle", cls="scale"))
+    o.append('</body></html>')
+    html = "".join(o)
+    def part(p):
+        if p in cl: return f"{N[p]} closed. No forecast shown"
+        q = qual(S, p, fc[p]); rng = f"(normal range {S[p][0]:.1f}–{S[p][1]:.1f})"
+        return f"{N[p]} {fc[p]:.1f}, {q} {rng}" if q != "Normal" else f"{N[p]} {fc[p]:.1f} {rng}"
+    pr = "; ".join(part(p) for p in P)
+    alt = (f"{title + ': ' if title else ''}TPCR Wait Time Index (WTI) forecast for {kick}. Each park shows its forecast WTI and a horizontal plot "
+           f"with a shaded box for its normal range (middle half of its days since Jan 2022) on a shared 10–35 scale; a qualifier appears "
+           f"when the forecast is outside that range. {pr}.")
     return title, html, alt
 
 

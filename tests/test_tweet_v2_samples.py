@@ -5,9 +5,10 @@ tests/fixtures/tweet_v2_samples/expected/: forecast cards Sep 2-6 (html/2026-09-
 scorecard replies, design C, Sep 2-6 (reply/html/C-2026-09-0N.html, reply/alt-text.md). Inputs are the same real
 data: wti_forecast_vs_actual_last14.csv rows for Sep 2-6 and the WDW historical rows of wti.parquet.
 
-Replies must match byte for byte after Fred's Oct 28 on-target ruling (headline only, OCT28 below). Forecast cards must match after exactly the three edits Fred approved on
-Oct 26 (recorded in #12 decisions.md, "Edge-case answers"): no "Today ·" in the kicker, no "today" in the
-headline, axis label "shared scale, 10–35". The samples predate those edits. Dry render = cards.py only: no
+Replies must match byte for byte after Fred's Oct 28 on-target ruling (headline only, OCT28 below).
+Forecast cards now follow the Option A layout (Fred, Dec 16 2026), so the #12 forecast samples are used only as the
+data reference (kicker date, headline, each park's WTI value and qualifier, after the Oct 26 edits: no "Today ·" in
+the kicker, no "today" in the headline), while replies still match #12 byte for byte. Dry render = cards.py only: no
 Chrome, no network, nothing posted."""
 import re
 import subprocess
@@ -111,11 +112,63 @@ class Samples12(unittest.TestCase):
         return (self.out / name).read_text()
 
 
+PARKS = ["Magic Kingdom", "EPCOT", "Hollywood Studios", "Animal Kingdom"]
+QUALS = ("Quieter than normal", "Busier than normal")
+
+
+def sample_forecast_data(html):
+    """Expected DATA from a #12 forecast sample, after the Oct 26 edits: kicker, headline, {park: (value, qualifier|None)}."""
+    html = oct26(html)
+    kicker = re.search(r'class="k">([^<]*)<', html).group(1)
+    headline = re.search(r'class="h">([^<]*)<', html).group(1)
+    parks = {}
+    for p in PARKS:
+        m = re.search(re.escape(p) + r'</div><div><span class="m"[^>]*>([\d.]+)</span></div><div[^>]*>([^<]*)</div>', html)
+        assert m, p
+        parks[p] = (m.group(1), m.group(2) if m.group(2) in QUALS else None)
+    return kicker, headline, parks
+
+
+def card_rows(html):
+    """Option A card: {park: (value, qualifier|None)} from the positioned rows."""
+    out = {}
+    for chunk in html.split('<div class="r" data-park=')[1:]:
+        name = re.search(r'class="pname"[^>]*>([^<]*)<', chunk).group(1)
+        val = re.search(r'class="pval"[^>]*>([^<]*)<', chunk).group(1)
+        q = re.search(r'class="pqual"[^>]*>([^<]*)<', chunk)
+        out[name] = (val, q.group(1) if q else None)
+    return out
+
+
 def _forecast(d):
     def t(self):
-        self.assertEqual(strip_fonts(self.got(f"F-{d}.html")), oct26((EXP / f"F-{d}.html").read_text()))
-        self.assertEqual(self.got(f"F-{d}.alt.txt").strip(), oct26(self.falt[d]))
-        self.assertNotIn("oday", strip_fonts(self.got(f"F-{d}.html")))
+        html = strip_fonts(self.got(f"F-{d}.html"))
+        alt = self.got(f"F-{d}.alt.txt").strip()
+        kicker, headline, parks = sample_forecast_data((EXP / f"F-{d}.html").read_text())
+        self.assertEqual(re.search(r'class="k"[^>]*>([^<]*)<', html).group(1), kicker)
+        self.assertEqual(re.search(r'class="h"[^>]*>([^<]*)<', html).group(1), headline)
+        for p in PARKS:
+            self.assertIn(p, html)
+        self.assertEqual(card_rows(html), parks)  # same forecast WTI per park, qualifiers exactly where #12 had them
+        self.assertNotIn(">Normal<", html)
+        for q in QUALS:
+            self.assertEqual(html.count(f">{q}<"), sum(1 for v in parks.values() if v[1] == q), q)
+        self.assertIn("shaded box = park's normal range", html)
+        self.assertNotIn("oday", html)
+        # alt text
+        self.assertNotIn(", Normal", alt)
+        self.assertNotIn("today", alt.lower())
+        for p, (val, q) in parks.items():
+            self.assertIn(f"{p} {val}", alt)
+            if q:
+                self.assertIn(f"{p} {val}, {q}", alt)
+        for q in QUALS:
+            self.assertEqual(alt.count(q), sum(1 for v in parks.values() if v[1] == q), q)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("tweet_cards_mod", CARDS)
+        mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+        if hasattr(mod, "ALT_MAX"):
+            self.assertLessEqual(len(alt), mod.ALT_MAX)
     return t
 
 
