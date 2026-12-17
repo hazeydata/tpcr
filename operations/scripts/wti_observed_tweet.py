@@ -3,7 +3,7 @@
 
 Timing rule (Fred, Oct 26 2026): for reference day D this runs at 8:30 AM ET on D+1, after D's observed
 values are gathered that morning, and replies to D's forecast tweet (posted 4 PM ET on D-1, two days earlier).
-It builds the TPCR-TWEET-V2 scorecard reply (design C) card + 7.1s MP4 locally from observed_D.json,
+It builds the TPCR-TWEET-V2 scorecard reply (Option A) card + 7.1s MP4 locally from observed_D.json,
 predicted_D.json and wilma's wti.parquet, and uploads the MP4 with alt text.
 --dry-run builds everything, computes the reply target, and posts nothing.
 
