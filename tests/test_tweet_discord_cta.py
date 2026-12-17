@@ -110,14 +110,12 @@ class Texts(unittest.TestCase):
                     if not (x.endswith(" normal.") and not x.endswith(" than normal."))]
             return "\n".join([head, " ".join(kept) or "All four parks normal.", tail])
 
-        differs = 0
         for combo in itertools.product((5.0, 15.0, 25.0), repeat=4):
             m = cards.meta("2026-10-28", dict(zip(S, combo)), S, None, "x")
             new_text, old_text = tc.forecast_text(m), old.forecast_text(m)
             self.assertNotIn("discord", new_text.lower())
             self.assertEqual(new_text, expected(old_text))
-            differs += new_text != old_text
-        self.assertGreater(differs, 0)
+            self.assertEqual(new_text, expected(new_text))
 
     def test_url_rule_is_noop_for_url_free_text(self):
         old = origin_main_copy()

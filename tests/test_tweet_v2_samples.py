@@ -5,10 +5,10 @@ tests/fixtures/tweet_v2_samples/expected/: forecast cards Sep 2-6 (html/2026-09-
 scorecard replies, design C, Sep 2-6 (reply/html/C-2026-09-0N.html, reply/alt-text.md). Inputs are the same real
 data: wti_forecast_vs_actual_last14.csv rows for Sep 2-6 and the WDW historical rows of wti.parquet.
 
-Replies must match byte for byte after Fred's Oct 28 on-target ruling (headline only, OCT28 below).
-Forecast cards now follow the Option A layout (Fred, Dec 16 2026), so the #12 forecast samples are used only as the
-data reference (kicker date, headline, each park's WTI value and qualifier, after the Oct 26 edits: no "Today ·" in
-the kicker, no "today" in the headline), while replies still match #12 byte for byte. Dry render = cards.py only: no
+Forecast cards and replies now follow the Option A layouts (Fred, Dec 16 2026), so the #12 samples are used only as
+the data reference: forecast kicker date, headline, each park's WTI value and qualifier (after the Oct 26 edits: no
+"Today ·" in the kicker, no "today" in the headline); reply kicker, headline (after Fred's Oct 28 on-target ruling,
+OCT28 below), each park's observed, forecast and gap, and the alt text's per-park values. Dry render = cards.py only: no
 Chrome, no network, nothing posted."""
 import re
 import subprocess
@@ -172,11 +172,40 @@ def _forecast(d):
     return t
 
 
+def sample_reply_data(html):
+    """Expected DATA from a #12 reply sample: kicker, {park: (observed, forecast, gap label)}."""
+    kicker = re.search(r'class="k">([^<]*)<', html).group(1)
+    parks = {}
+    for p in PARKS:
+        m = re.search(re.escape(p) + r'</div><svg.*?<text[^>]*>([^<]*)</text></svg><div[^>]*><span[^>]*>([\d.]+)</span><span[^>]*>([\d.]+)</span>', html)
+        assert m, p
+        parks[p] = (m.group(2), m.group(3), m.group(1))
+    return kicker, parks
+
+
+def reply_rows(html):
+    """Option A observed card: {park: (observed, forecast, gap label)} from the positioned rows."""
+    out = {}
+    for chunk in html.split('<div class="r" data-park=')[1:]:
+        g = lambda c: re.search(rf'class="{c}"[^>]*>([^<]*)<', chunk).group(1)
+        out[g("pname")] = (g("pobs"), g("pfc"), g("pgap"))
+    return out
+
+
 def _reply(d):
+    # The observed card follows the Option A layout (Fred, Dec 16 2026), so the #12 reply samples are the data
+    # reference: kicker, headline (after Oct 28), each park's observed, forecast and gap, and the alt text's values.
     def t(self):
-        self.assertEqual(strip_fonts(self.got(f"R-{d}.html")), oct28((EXP / f"R-{d}.html").read_text(), d))
-        self.assertEqual(self.got(f"R-{d}.alt.txt").strip(), oct28(self.ralt[d], d))
-        self.assertIn(f'class="h">{OCT28[d]}<', self.got(f"R-{d}.html"))
+        html = self.got(f"R-{d}.html")
+        kicker, parks = sample_reply_data((EXP / f"R-{d}.html").read_text())
+        self.assertEqual(re.search(r'class="k"[^>]*>([^<]*)<', html).group(1), kicker)
+        self.assertEqual(re.search(r'class="h"[^>]*>([^<]*)<', html).group(1), OCT28[d])
+        self.assertEqual(reply_rows(html), parks)
+        self.assertIn("WTI Observed · Forecast", html)
+        self.assertNotIn("Bar = observed", html)
+        alt, exp = self.got(f"R-{d}.alt.txt").strip(), oct28(self.ralt[d], d)
+        self.assertEqual(alt.split(" Each park shows")[0], exp.split(" In the middle,")[0])
+        self.assertEqual(alt.split("labelled with the gap. ")[1], exp.split("beside it. ")[1])
     return t
 
 
