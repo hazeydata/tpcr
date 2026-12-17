@@ -1,7 +1,7 @@
 // Animation-only overlay on the Option A observed (reply) card HTML. All values read from the DOM; final state == static card.
-// Timeline A (build_day.sh renders 7.0 s at 30 fps): kicker, brand and headline fade in; direction labels and row lines;
-// park names; forecast numbers; zero line grows down; scale numbers; then each bar grows out from zero while its gap
-// label counts and the observed number counts from the forecast to the observed value; the bottom key fades in last.
+// Timeline A (build_day.sh renders 7.0 s at 30 fps): kicker, brand and headline fade in; row lines;
+// park names; forecast numbers; zero line grows down; then each bar grows out from zero while its gap
+// label counts and the observed number counts from the forecast to the observed value.
 // Settled by ~5.1 s, then a hold on the final card. Closed rows (class "closed") are static.
 (function(){
 const q=new URLSearchParams(location.hash.slice(1)),t=parseFloat(q.get('t'));
@@ -15,7 +15,7 @@ const f=(el,a,dy)=>{const base=el.dataset.base??(el.dataset.base=el.style.transf
 f($('.k'),p(...T.kh),12);f($('.h'),p(...T.h),16);f($('.brand'),p(...T.kh));
 $$('.sub').forEach(e=>f(e,p(...T.hdr)));$$('.rl').forEach(e=>f(e,p(...T.hdr)));
 const zero=$('.zero');zero.style.transformOrigin='top';zero.style.transform=t>=T.ax[0]+T.ax[1]?'':`scaleY(${p(...T.ax)})`;
-$$('.scale').forEach(e=>f(e,p(...T.tk)));f($('.key'),p(...T.note),8);
+$$('.scale').forEach(e=>f(e,p(...T.tk)));const key=$('.key');if(key)f(key,p(...T.note),8);
 $$('.r:not(.closed)').forEach((r,i)=>{
  const obsEl=r.querySelector('.pobs'),fcEl=r.querySelector('.pfc'),rect=r.querySelector('.pbar'),tx=r.querySelector('.pgap');
  f(r.querySelector('.pname'),p(...T.n(i)));f(fcEl,p(...T.fc));

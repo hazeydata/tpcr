@@ -1,5 +1,6 @@
-"""Option A observed (scorecard reply) card: name | observed + forecast WTI | diverging bar on x 880-1552, text at least
-44 CSS px, "WTI Observed · Forecast" key bottom left, gap labels outside the bar end unless they would leave the plot."""
+"""Option A observed (scorecard reply) card, label-trimmed (TPCR-OBSERVED-LABEL-TRIM-2026-12-17): name | observed + forecast WTI |
+diverging bar on x 880-1552, text at least 44 CSS px, gap labels outside the bar end unless they would leave the plot. No
+direction labels, no scale numbers and no bottom key (the alt text still describes the fixed -20 to +20 scale)."""
 import re
 import sys
 import unittest
@@ -55,12 +56,11 @@ class ObservedOptionA(unittest.TestCase):
         self.assertGreaterEqual(min(sizes), 44, sizes)
 
     # (c)
-    def test_c_key_and_no_note_or_normal(self):
-        self.assertIn(">WTI Observed · Forecast<", self.html)
-        self.assertNotIn("Bar = observed", self.html)
-        self.assertNotIn(">Normal<", self.html)
-        self.assertIn(">← quieter than forecast<", self.html)
-        self.assertIn(">busier than forecast →<", self.html)
+    def test_c_no_labels_ticks_key_note_or_normal(self):
+        for gone in ("WTI Observed · Forecast", "quieter than forecast", "busier than forecast", "Bar = observed", ">Normal<"):
+            self.assertNotIn(gone, self.html)
+        for cls in ("scale", "key", "sub"):
+            self.assertNotIn(f'class="{cls}"', self.html)
 
     # (d)
     def test_d_gap_label_placement(self):
@@ -112,9 +112,10 @@ class ObservedOptionA(unittest.TestCase):
         self.assertNotRegex(js, r"\b280\b")
         self.assertIn(":not(.closed)", js)
         self.assertIn("location.hash", js)
-        for cls in (".pobs", ".pfc", ".pbar", ".pgap", ".zero", ".scale", ".key", ".sub", ".rl"):
+        for cls in (".pobs", ".pfc", ".pbar", ".pgap", ".zero", ".rl"):
             self.assertIn(cls, js)
             self.assertIn(f'class="{cls[1:]}', self.html)
+        self.assertIn("if(key)", js)
 
     def test_alt_text(self):
         self.assertIn("Each park shows its observed WTI in large type with its forecast beside it, and a diverging bar of "
@@ -123,10 +124,7 @@ class ObservedOptionA(unittest.TestCase):
                                           "Animal Kingdom observed 8.1, forecast 24.2, gap −16.1."), self.alt)
         self.assertLessEqual(len(self.c.check_alt(self.alt)), self.c.ALT_MAX)
 
-    def test_scale_and_gap_limit(self):
-        ticks = re.findall(r'<div class="scale" style="[^"]*left:([\d.]+)px[^"]*">([^<]*)<', self.html)
-        self.assertEqual([t for _, t in ticks], ["−20", "−10", "0", "+10", "+20"])
-        self.assertEqual([float(x) for x, _ in ticks], [880.0, 1048.0, 1216.0, 1384.0, 1512.0])
+    def test_gap_limit(self):
         with self.assertRaises(SystemExit):
             self.c.reply_html(D, FC, {**OB, "AK": 2.0})
 
