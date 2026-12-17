@@ -49,5 +49,31 @@ class RenderAnimFrameCount(unittest.TestCase):
         self.assertIn("missing frames: 5 of 6", r.stderr)
 
 
+class RenderAnimCrop(unittest.TestCase):
+    def run_sh(self, *extra):
+        with tempfile.TemporaryDirectory(prefix="tpcr-ra-crop-") as d:
+            d = Path(d); b = d / "bin"; b.mkdir()
+            _exe(b / "chrome", 'for a; do case $a in --screenshot=*) echo png > "${a#--screenshot=}";; esac; done\n')
+            _exe(b / "ffmpeg", f'echo "$*" >> "{d}/ff.log"; for a; do o=$a; done; echo mp4 > "$o"\n')
+            (d / "c.html").write_text("<html><body>x</body></html>"); (d / "a.js").write_text("")
+            env = {**os.environ, "CHROME": str(b / "chrome"), "FFMPEG": str(b / "ffmpeg"), "TMPDIR": str(d)}
+            r = subprocess.run(["bash", str(SH), str(d / "c.html"), str(d / "a.js"), "F", "0.2", str(d / "o.mp4"), str(d / "last.png"), *extra],
+                               capture_output=True, text=True, env=env, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return (d / "ff.log").read_text().splitlines()
+
+    def test_crop_only_with_seventh_arg(self):
+        log = self.run_sh("880")
+        self.assertEqual(len([l for l in log if "libx264" in l]), 1)
+        self.assertTrue(all("-vf crop=1600:880:0:0" in l for l in log), log)
+        self.assertEqual(len(log), 2)  # one encode + the FINAL frame crop
+
+    def test_no_crop_without_seventh_arg(self):
+        for extra in ((), ("",)):
+            log = self.run_sh(*extra)
+            self.assertEqual(len(log), 1)
+            self.assertNotIn("-vf", log[0]); self.assertNotIn("crop=", log[0])
+
+
 if __name__ == "__main__":
     unittest.main()

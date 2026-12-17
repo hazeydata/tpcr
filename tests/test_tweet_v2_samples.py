@@ -201,7 +201,7 @@ def _reply(d):
         self.assertEqual(re.search(r'class="k"[^>]*>([^<]*)<', html).group(1), kicker)
         self.assertEqual(re.search(r'class="h"[^>]*>([^<]*)<', html).group(1), OCT28[d])
         self.assertEqual(reply_rows(html), parks)
-        self.assertIn("WTI Observed · Forecast", html)
+        self.assertNotIn("WTI Observed · Forecast", html)
         self.assertNotIn("Bar = observed", html)
         alt, exp = self.got(f"R-{d}.alt.txt").strip(), oct28(self.ralt[d], d)
         self.assertEqual(alt.split(" Each park shows")[0], exp.split(" In the middle,")[0])

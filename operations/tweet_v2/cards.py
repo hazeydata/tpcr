@@ -258,8 +258,6 @@ def reply_html(D, fc, ob, status=None):
     o.append(_a_txt(A_L, 30, f"Observed · {d.strftime('%A, %b %-d')}", 44, "#9FB0C6", cls="k"))
     o.append(_a_txt(A_L, 86, T or "", 64, weight=700, cls="h"))
     o.append(_a_txt(A_R, 36, "TPCR · HazeyData", 44, "#9FB0C6", anchor="end", cls="brand"))
-    o.append(_a_txt(A_L, 204, "← quieter than forecast", 44, A_LAB, mono=True, cls="sub"))
-    o.append(_a_txt(A_R, 204, "busier than forecast →", 44, A_LAB, mono=True, anchor="end", cls="sub"))
     for i, p in enumerate(P):
         rt = A_TOP0 + i * A_RH; cy = rt + A_RH / 2
         o.append(_a_hline(rt, "rl"))
@@ -282,12 +280,6 @@ def reply_html(D, fc, ob, status=None):
     bot = A_TOP0 + 4 * A_RH
     o.append(_a_hline(bot, "rl"))
     o.append(f'<div class="zero" style="position:absolute;left:{R_PX0 + c0 - 1.5}px;top:{A_TOP0}px;width:3px;height:{bot - A_TOP0}px;background:#9FB0C6"></div>')
-    for t in (-20, -10, 0, 10, 20):
-        x = R_PX0 + X(t)
-        if t == -20 and x - 40 < A_L: x = A_L + 40
-        if t == 20 and x + 40 > A_R: x = A_R - 40
-        o.append(_a_txt(x, bot + 4, f"{t:+d}".replace("-", "−") if t else "0", 44, A_LAB, mono=True, anchor="middle", cls="scale"))
-    o.append(_a_txt(A_L, bot + 4, "WTI Observed · Forecast", 44, A_LAB, mono=True, cls="key"))
     o.append('</body></html>')
     html = "".join(o)
     vals = "; ".join(f"{N[p]} closed" if p in cl else f"{N[p]} observed {ob[p]:.1f}, forecast {fc[p]:.1f}, gap {minus(gap(fc,ob,p))}" for p in P)

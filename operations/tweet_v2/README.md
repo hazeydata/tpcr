@@ -11,18 +11,24 @@ with tick labels along the bottom (axis note "shaded box = park's normal range")
 has no qualifier line, the name is centred in its row, and the alt text omits it. `Closed` rows are kept. The animation
 (`anim_forecast.js`) builds up the same Option A elements. `tests/test_tweet_v2_option_a.py` covers the card and the tweet text.
 
-## Observed reply card layout (Option A)
+## Observed reply card layout (Option A, label-trimmed)
 The observed (scorecard reply) card uses the same Option A style as the forecast card (TPCR-X-LAYOUT-2026-12-16), so the
 two posts read as a pair. Text is at least 44 CSS px; the headline is 64 px. Under the kicker (`Observed · <date>`) and
-headline, the direction labels `← quieter than forecast` / `busier than forecast →` sit at the left and right edges. Each
-park row has the park name, the observed WTI in large type with the forecast WTI in small muted type beside it, and a
-diverging bar of observed minus forecast on the right (x 880–1552) on a fixed −20 to +20 scale (a gap beyond ±20 refuses
-the build), with a vertical zero line, scale numbers along the bottom and the key `WTI Observed · Forecast` bottom left.
-Each bar is labelled with its gap just outside the bar end, or just inside it when the label would not fit within the
-plot (e.g. Animal Kingdom −16.1 on Dec 15). A `Closed` row shows the park name and `Closed` only (no numbers, no bar).
-The animation (`anim_reply.js`, timeline A) fades in the header, labels, row lines, names and forecast numbers, grows the
+headline, each park row has the park name, the observed WTI in large type with the forecast WTI in small muted type beside
+it, and a diverging bar of observed minus forecast on the right (x 880–1552) on a fixed −20 to +20 scale (a gap beyond ±20
+refuses the build), with a vertical zero line. Each bar is labelled with its gap just outside the bar end, or just inside it
+when the label would not fit within the plot (e.g. Animal Kingdom −16.1 on Dec 15). A `Closed` row shows the park name and
+`Closed` only (no numbers, no bar).
+
+Label trim (Fred, Dec 17 2026: trim requested 9:35 AM ET, cropped version chosen 11:49 AM ET, ticket
+TPCR-OBSERVED-LABEL-TRIM-2026-12-17): the card has no direction labels, no scale numbers and no bottom key. The HTML is still
+rendered at 1600x900; `build_day.sh` crops the observed PNG and MP4 to 1600x880 (top-left origin, the empty bottom 20 px is
+dropped) and `render_anim.sh` takes the output height as its optional 7th argument (`CROP_H`). The forecast card stays 1600x900.
+The alt text is unchanged and still describes the diverging bar on a fixed −20 to +20 scale.
+
+The animation (`anim_reply.js`, timeline A) fades in the header and row lines, then names and forecast numbers, grows the
 zero line, then grows each bar from zero while its gap label counts and the observed number counts from the forecast to the observed value; it settles by about 5.1 s
-and its last frame equals the static card. Closed rows are static. `tests/test_tweet_v2_observed_option_a.py` covers the card.
+and its last frame equals the static card (both cropped to 1600x880). Closed rows are static. `tests/test_tweet_v2_observed_option_a.py` covers the card.
 
 ## Timing rule
 Fred: "we never post about today... always posting about tomorrow or yesterday".
@@ -38,7 +44,7 @@ For park day D:
 | `cards.py` | Static card HTML + alt text + `*.meta.json` from Step 14 content (`predicted_D.json`, `observed_D.json`) and `wti.parquet` history (each park's own p25–p75 since Jan 2022). Refuses on wrong date, non-ready status or a missing park. |
 | `build_day.sh` | Runs `cards.py`, runs the font gate (see Fonts), screenshots PNGs (headless Chrome), renders the MP4s, checks the last frame equals the static PNG. No network. |
 | `fonts.py`, `fonts/` | Bundled Space Grotesk + Geist Mono (SIL OFL 1.1, provenance in `fonts/README.md`): sha256 check, data-URI `@font-face` for `cards.py`, and the font probe `build_day.sh` renders (`probe-html`, `check-png`). |
-| `render_anim.sh`, `anim_forecast.js`, `anim_reply.js` | 30 fps frames -> H.264 MP4 (about 7 s). Portable to macOS/BSD: the frame count is compared as a number (BSD `wc -l` pads with spaces); a short render fails with `missing frames: GOT of N`. Tested by `tests/test_render_anim.py` (stub Chrome/ffmpeg): an exact count passes; one frame too many, one too few after a successful render step, or a failed frame render all fail and write no MP4. |
+| `render_anim.sh`, `anim_forecast.js`, `anim_reply.js` | 30 fps frames -> H.264 MP4 (about 7 s), 1600x900 unless the optional 7th argument `CROP_H` crops it (observed card: 880) in the same encode. Portable to macOS/BSD: the frame count is compared as a number (BSD `wc -l` pads with spaces); a short render fails with `missing frames: GOT of N`. Tested by `tests/test_render_anim.py` (stub Chrome/ffmpeg): `-vf crop=1600:CROP_H:0:0` is passed only when `CROP_H` is given; an exact count passes; one frame too many, one too few after a successful render step, or a failed frame render all fail and write no MP4. |
 | `tweet_copy.py` | New-format tweet text (see Tweet text below), from `F-D.meta.json` / `R-D.meta.json`. Over 280 (X weighted) returns None -> silent. |
 | `park_status.py` | `open` / `closed` / `unknown` per park. `closed` only from the hand-filled `data/closures.csv`; `open` from `dimparkhours.csv` official rows; else `unknown`. |
 | `headline_copy.py` | Every fallback headline ("All open parks normal", "<Park> normal", "All open parks within 3 of forecast", and the all-four lines). Final copy from Lindsay; `cards.py` takes them only from here. |
