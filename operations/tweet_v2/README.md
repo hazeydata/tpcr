@@ -11,6 +11,19 @@ with tick labels along the bottom (axis note "shaded box = park's normal range")
 has no qualifier line, the name is centred in its row, and the alt text omits it. `Closed` rows are kept. The animation
 (`anim_forecast.js`) builds up the same Option A elements. `tests/test_tweet_v2_option_a.py` covers the card and the tweet text.
 
+## Observed reply card layout (Option A)
+The observed (scorecard reply) card uses the same Option A style as the forecast card (TPCR-X-LAYOUT-2026-12-16), so the
+two posts read as a pair. Text is at least 44 CSS px; the headline is 64 px. Under the kicker (`Observed · <date>`) and
+headline, the direction labels `← quieter than forecast` / `busier than forecast →` sit at the left and right edges. Each
+park row has the park name, the observed WTI in large type with the forecast WTI in small muted type beside it, and a
+diverging bar of observed minus forecast on the right (x 880–1552) on a fixed −20 to +20 scale (a gap beyond ±20 refuses
+the build), with a vertical zero line, scale numbers along the bottom and the key `WTI Observed · Forecast` bottom left.
+Each bar is labelled with its gap just outside the bar end, or just inside it when the label would not fit within the
+plot (e.g. Animal Kingdom −16.1 on Dec 15). A `Closed` row shows the park name and `Closed` only (no numbers, no bar).
+The animation (`anim_reply.js`, timeline A) fades in the header, labels, row lines, names and forecast numbers, grows the
+zero line, then grows each bar from zero while its gap label counts and the observed number counts from the forecast to the observed value; it settles by about 5.1 s
+and its last frame equals the static card. Closed rows are static. `tests/test_tweet_v2_observed_option_a.py` covers the card.
+
 ## Timing rule
 Fred: "we never post about today... always posting about tomorrow or yesterday".
 For park day D:
@@ -277,11 +290,11 @@ Offline demo (no network; installs the dry-run HTTP block, fake `post_tweet`, st
 prints JSON `{flag, invite_url, reason, text, in_reply_to, calls}`; `calls[0].reply.in_reply_to_tweet_id` is the OBSERVED id.
 
 ## Tests
-`python3 -m unittest -v tests.test_tweet_v2 tests.test_tweet_guard tests.test_scorecard tests.test_tweet_format tests.test_tweet_v2_samples tests.test_tweet_v2_fonts tests.test_tweet_discord_cta`
+`python3 -m unittest -v tests.test_tweet_v2 tests.test_tweet_guard tests.test_scorecard tests.test_tweet_format tests.test_tweet_v2_samples tests.test_tweet_v2_observed_option_a tests.test_tweet_v2_fonts tests.test_tweet_discord_cta`
 (stubs `requests_oauthlib`; no network; use a python with pandas + pyarrow or the sample tests skip).
 - `test_tweet_format`: the transition window, boundaries (incl. an original posted exactly at 16:00:00), tagged/untagged originals, naive clock, corrupt store, missing/corrupt config, custom `store_name`, a lookup failure inside and after the window, bad config skipping the 4 PM original (Discord alert, alert failure incl. HTTP 500/4xx logged with exit 0, stderr-only without a token, state-only unblock, observed/reply tags don't unblock, fixed config resumes the next run), old-video alt text with missing labels, old/new reply through the scripts, `post_discord` raising on non-2xx without leaking the token or body, and `safe_alert` keeping the post and state when the success or park-hours alert fails.
 - `test_tweet_discord_cta`: OBSERVED/FORECAST text byte-identical to origin/main (flag off and on); both gates, placeholder kinds, window edges (Toronto), config validation; `wti_observed_tweet.main` end to end with mocks: exactly one reply threaded under the OBSERVED id, no reply on skip or OBSERVED failure, reply failures isolated (OBSERVED posted once, exit status unchanged), dry-run manifest, and the demo script.
 - `test_tweet_v2_samples`: dry-renders every tpcr-meta#12 sample (forecast Sep 2-6, reply C Sep 2-6) from the same real data
-  (`tests/fixtures/tweet_v2_samples/`) and compares: replies identical after Fred's Oct 28 on-target ruling (headline only); forecasts identical after Fred's three Oct 26 edits.
+  (`tests/fixtures/tweet_v2_samples/`) and compares: replies (Option A layout) keep each sample's kicker, headline after Fred's Oct 28 on-target ruling, observed, forecast and gap per park, and alt-text values; forecasts identical after Fred's three Oct 26 edits.
 - `test_tweet_v2_fonts`: bundle hashes, TTF family names and OFL texts; a tampered bundle refuses; the card's data URIs are the bundled bytes; with Playwright Chromium and a fonts.conf that hides installed copies, the cards resolve to the bundled fonts (CDP `CSS.getPlatformFontsForNode`) and fall back without them (negative control), and the probe passes / flags both families; `build_day.sh` with a stub Chrome fails closed on a red probe (no PNG). Chromium tests skip without playwright.
 - The three older suites run with the window moved to the past (`setUpModule`), so they test the new-format path.

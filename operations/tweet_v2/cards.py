@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""TPCR daily cards: forecast card (weather5 style) + scorecard reply (design C).
+"""TPCR daily cards: forecast card (weather5 style) + scorecard reply (Option A).
 usage: cards.py DATE OUTDIR --history WTI_PARQUET (--predicted JSON [--observed JSON] | --csv PATH) [--forecast-only]
 Live inputs (what operations/scripts/wti_*_tweet.py pass): the Step 14 content JSONs predicted_DATE.json / observed_DATE.json
 and the pipeline's wti.parquet (source=="historical" rows give each park's normal box).
@@ -21,7 +21,7 @@ CSS = """<style>*{margin:0;box-sizing:border-box}body{width:1600px;height:900px;
 FCSS = CSS + """
 .r{display:grid;grid-template-columns:420px 230px 380px 1fr;align-items:center;height:118px;border-top:1px solid #22324A}
 .strip{position:absolute;left:96px;right:96px;bottom:30px;border-top:1px solid #2A3A52;padding-top:12px;font-size:27px;color:#8A9AB0;white-space:nowrap}</style>"""
-RCSS = CSS + ".lab{font-size:22px;color:#7C8CA3}</style>"
+RCSS = CSS.split("\n")[0] + "\n.m{font-family:'Geist Mono',monospace}</style>"
 # |observed - forecast| <= ON_TARGET WTI counts as on target in the card headline. Fred, Oct 28 2026 2:57 PM ET: it is the
 # reply text's A, read from the one source, config/tweet_format.json reply_tier_a (TPCR_TWEET_FORMAT_CONFIG outside a
 # checkout, as tweet_format.py). Unusable config: ON_TARGET = None and only a reply build refuses (forecasts are unaffected).
@@ -174,6 +174,7 @@ A_TOP0, A_RH = 262, 144         # first row top, row height
 A_LO, A_HI = 10, 35
 A_TICKS = [10, 15, 20, 25, 30, 35]
 A_LAB = "#A9B8CC"; A_PINK = "#D48BB6"
+R_NUMX, R_PX0 = 850, 880        # observed card: numbers block right edge, diverging plot left edge (plot ends at A_R)
 
 
 def _a_txt(x, y, s, fs, color="#E8EDF4", weight=None, mono=False, anchor="start", extra="", cls=""):
@@ -252,28 +253,47 @@ def reply_html(D, fc, ob, status=None):
     for p in P:
         if p in cl: continue
         if abs(ob[p] - fc[p]) > LIM: die(f"{D} {p}: gap {ob[p]-fc[p]:+.1f} exceeds the fixed ±{LIM} scale")
-    W = 560; c0 = W / 2; X = lambda e: c0 + e / LIM * c0; minus = lambda e: f"{e:+.1f}".replace("-", "−")
-    G = "420px 640px 1fr"
-    hd = (f'<div style="display:grid;grid-template-columns:{G};margin-bottom:6px" class="lab"><span></span><div style="position:relative;width:{W}px;height:28px;margin-left:20px">'
-          f'<span style="position:absolute;left:0">← quieter than forecast</span><span style="position:absolute;right:0">busier than forecast →</span></div><span class="m" style="white-space:nowrap">WTI <span style="color:#E8EDF4">Observed</span> · Forecast</span></div>')
-    rows = ""
-    for p in P:
+    W = A_R - R_PX0; c0 = W / 2; X = lambda e: c0 + e / LIM * c0; minus = lambda e: f"{e:+.1f}".replace("-", "−")
+    o = [f'<html><head>{font_style()}{RCSS}</head><body>']
+    o.append(_a_txt(A_L, 30, f"Observed · {d.strftime('%A, %b %-d')}", 44, "#9FB0C6", cls="k"))
+    o.append(_a_txt(A_L, 86, T or "", 64, weight=700, cls="h"))
+    o.append(_a_txt(A_R, 36, "TPCR · HazeyData", 44, "#9FB0C6", anchor="end", cls="brand"))
+    o.append(_a_txt(A_L, 204, "← quieter than forecast", 44, A_LAB, mono=True, cls="sub"))
+    o.append(_a_txt(A_R, 204, "busier than forecast →", 44, A_LAB, mono=True, anchor="end", cls="sub"))
+    for i, p in enumerate(P):
+        rt = A_TOP0 + i * A_RH; cy = rt + A_RH / 2
+        o.append(_a_hline(rt, "rl"))
+        name = _a_txt(A_L, cy, N[p], 50, weight=600, extra="transform:translateY(-50%)", cls="pname")
         if p in cl:
-            rows += (f'<div class="closed" style="display:grid;grid-template-columns:{G};align-items:center;height:118px;border-top:1px solid #22324A"><div style="font-size:42px;font-weight:600;white-space:nowrap">{N[p]}</div>'
-                     f'<div style="font-size:42px;color:#9FB0C6;margin-left:20px">Closed</div><div></div></div>'); continue
-        e = gap(fc, ob, p); a, b = sorted([c0, X(e)]); lx = X(e) + (14 if e >= 0 else -14)
-        rows += (f'<div style="display:grid;grid-template-columns:{G};align-items:center;height:118px;border-top:1px solid #22324A"><div style="font-size:42px;font-weight:600;white-space:nowrap">{N[p]}</div>'
-                 f'<svg width="{W}" height="60" style="margin-left:20px;overflow:visible"><rect x="{a:.1f}" y="18" width="{max(b-a,3):.1f}" height="24" rx="3" fill="#BD73A0"/>'
-                 f'<text x="{lx:.1f}" y="41" font-family="\'Geist Mono\', monospace" font-size="30" font-weight="600" fill="#E8EDF4" text-anchor="{"start" if e>=0 else "end"}">{minus(e)}</text></svg>'
-                 f'<div style="display:flex;align-items:baseline;gap:18px;white-space:nowrap"><span class="m" style="font-size:64px;font-weight:600">{ob[p]:.1f}</span><span class="m" style="font-size:28px;color:#9FB0C6">{fc[p]:.1f}</span></div></div>')
-    ticks = "".join(f'<span class="m lab" style="position:absolute;left:{420+20+X(t)}px;transform:translateX(-50%)">{f"{t:+d}".replace("-","−") if t else "0"}</span>' for t in (-20, -10, 0, 10, 20))
-    html = (f'<html><head>{font_style()}{RCSS}</head><body><div class="k">Observed · {d.strftime("%A, %b %-d")}</div><div class="h">{T or ""}</div>{hd}'
-            f'<div style="position:relative">{rows}<div style="position:absolute;left:{420+20+c0-1}px;top:0;bottom:0;width:2px;background:#9FB0C6"></div></div>'
-            f'<div style="position:relative;height:34px;margin-top:8px">{ticks}</div><div class="lab" style="margin-left:440px;width:{W}px;text-align:center;margin-top:4px">Bar = observed − forecast</div><div class="brand">TPCR · HazeyData</div></body></html>')
+            o.append(f'<div class="r closed" data-park="{p}">{name}'
+                     + _a_txt(R_NUMX, cy, "Closed", 50, "#9FB0C6", anchor="end", extra="transform:translateY(-50%)", cls="pclosed") + '</div>')
+            continue
+        e = gap(fc, ob, p); a, b = sorted([c0, X(e)]); lab = minus(e); sg = 1 if e >= 0 else -1
+        lx = X(e) + 16 * sg; tw = 0.6 * 48 * len(lab)
+        out = lx - tw >= 0 if sg < 0 else lx + tw <= W
+        if not out: lx = X(e) - 20 * sg
+        anc = "start" if (sg > 0) == out else "end"
+        o.append(f'<div class="r" data-park="{p}">{name}'
+                 f'<div class="pnums m" style="position:absolute;right:{1600 - R_NUMX}px;top:{cy}px;transform:translateY(-50%);display:flex;align-items:baseline;gap:20px;white-space:nowrap;font-family:\'Geist Mono\',monospace">'
+                 f'<span class="pobs" style="font-size:80px;font-weight:600;color:#E8EDF4">{ob[p]:.1f}</span><span class="pfc" style="font-size:44px;color:#9FB0C6">{fc[p]:.1f}</span></div>'
+                 f'<svg class="pplot" width="{W}" height="{A_RH}" style="position:absolute;left:{R_PX0}px;top:{rt}px;overflow:visible">'
+                 f'<rect class="pbar" x="{a:.1f}" y="{A_RH / 2 - 28:.1f}" width="{max(b - a, 3):.1f}" height="56" rx="6" fill="#BD73A0"/>'
+                 f'<text class="pgap" x="{lx:.1f}" y="{A_RH / 2 + 48 * 0.36:.1f}" font-family="\'Geist Mono\', monospace" font-size="48" font-weight="600" fill="#E8EDF4" text-anchor="{anc}">{lab}</text></svg></div>')
+    bot = A_TOP0 + 4 * A_RH
+    o.append(_a_hline(bot, "rl"))
+    o.append(f'<div class="zero" style="position:absolute;left:{R_PX0 + c0 - 1.5}px;top:{A_TOP0}px;width:3px;height:{bot - A_TOP0}px;background:#9FB0C6"></div>')
+    for t in (-20, -10, 0, 10, 20):
+        x = R_PX0 + X(t)
+        if t == -20 and x - 40 < A_L: x = A_L + 40
+        if t == 20 and x + 40 > A_R: x = A_R - 40
+        o.append(_a_txt(x, bot + 4, f"{t:+d}".replace("-", "−") if t else "0", 44, A_LAB, mono=True, anchor="middle", cls="scale"))
+    o.append(_a_txt(A_L, bot + 4, "WTI Observed · Forecast", 44, A_LAB, mono=True, cls="key"))
+    o.append('</body></html>')
+    html = "".join(o)
     vals = "; ".join(f"{N[p]} closed" if p in cl else f"{N[p]} observed {ob[p]:.1f}, forecast {fc[p]:.1f}, gap {minus(gap(fc,ob,p))}" for p in P)
-    alt = (f"{T + ': ' if T else ''}TPCR observed Wait Time Index (WTI) for {d:%A, %b %-d, %Y}, the reply to that day's forecast. In the middle, a vertical zero line marks a perfect forecast; "
-           f"each park's bar extends right if the day was busier than forecast or left if quieter, on a shared fixed −20 to +20 WTI scale, labelled with the gap (observed minus forecast). "
-           f"On the right, each park's observed WTI in large type with its forecast WTI in small type beside it. {vals}.")
+    alt = (f"{T + ': ' if T else ''}TPCR observed Wait Time Index (WTI) for {d:%A, %b %-d, %Y}, the reply to that day's forecast. "
+           f"Each park shows its observed WTI in large type with its forecast beside it, and a diverging bar of observed minus forecast on a "
+           f"−20 to +20 scale; a bar extends right if the day was busier than forecast or left if quieter, labelled with the gap. {vals}.")
     return T, html, alt
 
 
