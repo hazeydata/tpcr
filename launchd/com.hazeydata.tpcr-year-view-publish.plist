@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Staged, not installed. Runs the year-view publish in dry-run mode: it synchronizes
-  the dedicated site clone with origin, checks the day's year-view JSON and
+  Staged, not installed. Runs the year-view publish in dry-run mode: it checks
+  the day's year-view JSON, then synchronizes the dedicated site clone with origin and
   prints what would be committed. It commits and pushes nothing. Turning on publishing (the push option plus TPCR_YEAR_VIEW_PUBLISH=on)
   needs Fred's OK through chief. See docs/PIPELINE_DATA_FLOW.md.
 -->
