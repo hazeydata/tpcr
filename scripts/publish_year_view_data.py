@@ -49,6 +49,18 @@ def number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
+def exporter_week(week, start, today):
+    # The exporter keys weeks by Monday and keeps only weeks with at least
+    # five days inside the 381-day forecast window. On Tuesday and Wednesday
+    # this includes the current week, whose Monday is before today.
+    if week != start.isoformat() or start.weekday() != 0:
+        return False
+    last = today + timedelta(days=DAYS - 1)
+    first_day = max(start, today)
+    last_day = min(start + timedelta(days=6), last)
+    return (last_day - first_day).days + 1 >= 5
+
+
 def check_park(park, raw, today):
     try:
         data = json.loads(raw)
@@ -74,13 +86,14 @@ def check_park(park, raw, today):
     peaks = data["headliner_peaks"]
     if not isinstance(peaks, dict) or not peaks:
         raise Refused(f"{park}: headliner_peaks missing or empty")
-    last = today + timedelta(days=DAYS - 1)
+    if len(peaks) > 5:
+        raise Refused(f"{park}: expected at most 5 headliner weeks, got {len(peaks)}")
     for week, rides in peaks.items():
         try:
             start = date.fromisoformat(week)
         except (TypeError, ValueError):
             raise Refused(f"{park}: headliner week {week!r} is not a date")
-        if not today <= start <= last:
+        if not exporter_week(week, start, today):
             raise Refused(f"{park}: headliner week {week} outside the forecast window")
         if not isinstance(rides, list) or len(rides) != 3:
             raise Refused(f"{park}: headliner week {week} does not list 3 rides")
@@ -140,6 +153,42 @@ def plan(site, files):
     return changes
 
 
+def outside_targets(site, base, head):
+    parts = git(site, "diff", "--raw", "--no-renames", "--no-abbrev", "-z", base, head).stdout.split("\0")
+    bad = set()
+    for i in range(0, len(parts) - 1, 2):
+        meta, path = parts[i].split(), parts[i + 1]
+        if path not in TARGETS or meta[:2] != [":100644", "100644"] or meta[-1] != "M":
+            bad.add(path)
+    return bad
+
+
+def entry(site, rev, path):
+    return git(site, "ls-tree", rev, "--", path).stdout.strip()
+
+
+def check_branch_history(site):
+    ref = f"refs/heads/{BRANCH}"
+    base = git(site, "merge-base", "origin/master", ref).stdout.strip()
+    bad = outside_targets(site, base, ref)
+    for line in git(site, "rev-list", "--parents", ref, "^origin/master").stdout.splitlines():
+        commit, *parents = line.split()
+        if not parents:
+            raise Refused(f"{BRANCH} contains an unexpected root commit {commit[:12]}")
+        changed = outside_targets(site, parents[0], commit)
+        if len(parents) > 1:
+            # A merge may bring in changes from master, but nothing else.
+            for path in list(changed):
+                current = entry(site, commit, path)
+                if any(entry(site, parent, path) == current and
+                       git(site, "merge-base", "--is-ancestor", parent, "origin/master", check=False).returncode == 0
+                       for parent in parents[1:]):
+                    changed.remove(path)
+        bad |= changed
+    if bad:
+        raise Refused(f"{BRANCH} contains earlier commits outside the 24 year-view files: {', '.join(sorted(bad))}")
+
+
 def commit_local(site, files, today):
     site = Path(site)
     branch = git(site, "branch", "--show-current").stdout.strip()
@@ -151,6 +200,7 @@ def commit_local(site, files, today):
             raise Refused(f"local branch {BRANCH} exists; check it out first")
         git(site, "switch", "-c", BRANCH, "origin/master")
     else:
+        check_branch_history(site)
         if git(site, "merge-base", "--is-ancestor", "origin/master", "HEAD", check=False).returncode != 0:
             git(site, "merge", "--no-edit", "origin/master")
     check_schema_against_site(site, files)
@@ -173,6 +223,7 @@ def commit_local(site, files, today):
 def push_branch(site):
     if os.environ.get("TPCR_YEAR_VIEW_PUBLISH") != "on":
         raise Refused("--push needs TPCR_YEAR_VIEW_PUBLISH=on")
+    check_branch_history(site)
     git(site, "push", "origin", f"refs/heads/{BRANCH}:refs/heads/{BRANCH}")
 
 

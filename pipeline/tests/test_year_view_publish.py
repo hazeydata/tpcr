@@ -27,7 +27,7 @@ def park_json(park, today, **changes):
         "generated": today.isoformat(),
         "days": [{"date": (today + timedelta(days=i)).isoformat(), "wti": 10.0 + i % 20} for i in range(381)],
         "headliner_peaks": {
-            (today + timedelta(days=7 * w)).isoformat(): [
+            (today + timedelta(days=7 * (w + 1) - today.weekday())).isoformat(): [
                 {"ride": "A", "code": "X1", "peak": 50},
                 {"ride": "B", "code": "X2", "peak": 40},
                 {"ride": "C", "code": "X3", "peak": 30},
@@ -195,3 +195,36 @@ def test_distributions_paths_and_both_site_copies(tmp_path):
     with unittest.mock.patch.object(sys, "argv", monkeypatch_argv):
         assert pipeline.main() == 0
     assert (base / "state" / "park_wti_distributions.json").is_file()
+
+
+@pytest.mark.parametrize("mode", ["--commit", "--push"])
+@pytest.mark.parametrize("revert", [False, True])
+def test_refuses_earlier_unrelated_local_commits(env, monkeypatch, capsys, mode, revert):
+    source, site, today = env
+    assert run(source, site, today, "--commit") == 0
+    (site / "index.html").write_text("unrelated")
+    git(site, "commit", "-qam", "unrelated commit")
+    if revert:
+        (site / "index.html").write_text("home")
+        git(site, "commit", "-qam", "revert unrelated commit")
+    head = git(site, "rev-parse", "HEAD")
+    monkeypatch.setenv("TPCR_YEAR_VIEW_PUBLISH", "on")
+    capsys.readouterr()
+    assert run(source, site, today, mode) == 2
+    assert "earlier commits outside the 24 year-view files: index.html" in capsys.readouterr().err
+    assert git(site, "rev-parse", "HEAD") == head
+    with pytest.raises(pub.Refused, match="index.html"):
+        pub.push_branch(site)
+
+
+def test_allows_merging_unrelated_changes_from_master(env):
+    source, site, today = env
+    assert run(source, site, today, "--commit") == 0
+    git(site, "switch", "-q", "master")
+    (site / "index.html").write_text("changed on master")
+    git(site, "commit", "-qam", "master change")
+    git(site, "update-ref", "refs/remotes/origin/master", "HEAD")
+    git(site, "switch", "-q", pub.BRANCH)
+    assert run(source, site, today, "--commit") == 0
+    assert (site / "index.html").read_text() == "changed on master"
+    pub.check_branch_history(site)
