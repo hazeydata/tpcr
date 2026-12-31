@@ -2,26 +2,27 @@
 """
 Export year-view JSON data for hazeydata.ai interactive heatmap.
 
-Reads WTI parquet and exports one JSON file per park with 365 days of data.
+Reads WTI parquet and exports one JSON file per park with 381 days of data.
 Enriches busiest-week data with headliner ride peak waits from forecast curves.
-These static JSONs get deployed to Cloudflare Pages alongside year-view.html.
-
-Output: /home/wilma/hazeydata.ai/year-view-data/<PARK_CODE>.json
-
-Run after WTI calculation in the daily pipeline.
+The daily pipeline runs this export in s09b_year_view, immediately after s09_wti.
+With --output-base PATH, inputs are read from PATH and files are written to
+PATH/year-view-data/<PARK_CODE>.json. Publishing these files is a separate step.
+Without arguments, the legacy default paths below are used.
 """
 
+import argparse
 import json
 import logging
+import math
 import os
 import sys
+import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import duckdb
 import pandas as pd
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger(__name__)
 
 WTI_PATH = "/home/wilma/hazeydata/pipeline/wti/wti.parquet"
@@ -240,5 +241,66 @@ def main():
     return 0
 
 
+def run_from_base(base, forecast_dir=None, dimension_dir=None):
+    """Export all parks from a pipeline data directory, keeping old files on failure."""
+    global WTI_PATH, FORECAST_PATH, DIMENTITY_PATH, OUTPUT_DIR
+
+    base = Path(base).resolve()
+    output = base / "year-view-data"
+    forecast_dir = Path(forecast_dir) if forecast_dir is not None else base / "curves" / "forecast_parquet"
+    dimension_dir = Path(dimension_dir) if dimension_dir is not None else base / "dimension_tables"
+    paths = (
+        base / "wti" / "wti.parquet",
+        forecast_dir / "all_forecasts.parquet",
+        dimension_dir / "dimentity.csv",
+    )
+    missing = [str(p) for p in paths if not p.is_file()]
+    if missing:
+        log.error("Year-view input not found: %s", ", ".join(missing))
+        return 1
+
+    output.mkdir(parents=True, exist_ok=True)
+    previous = (WTI_PATH, FORECAST_PATH, DIMENTITY_PATH, OUTPUT_DIR)
+    try:
+        with tempfile.TemporaryDirectory(prefix=".year-view-", dir=output) as staging:
+            WTI_PATH, FORECAST_PATH, DIMENTITY_PATH = (str(p) for p in paths)
+            OUTPUT_DIR = Path(staging)
+            if main() != 0:
+                return 1
+
+            today = date.today()
+            expected = [(today + timedelta(days=i)).isoformat() for i in range(381)]
+            for park in PARK_NAMES:
+                path = OUTPUT_DIR / f"{park}.json"
+                if not path.is_file():
+                    log.error("Year-view export missing %s; previous files retained", park)
+                    return 1
+                data = json.loads(path.read_text())
+                if (
+                    [d["date"] for d in data["days"]] != expected
+                    or any(d["wti"] is None or not math.isfinite(d["wti"]) or d["wti"] < 0 for d in data["days"])
+                    or not data.get("headliner_peaks")
+                ):
+                    log.error("Year-view export invalid for %s; previous files retained", park)
+                    return 1
+
+            for park in PARK_NAMES:
+                os.replace(OUTPUT_DIR / f"{park}.json", output / f"{park}.json")
+        log.info("Year-view files written to %s", output)
+        return 0
+    finally:
+        WTI_PATH, FORECAST_PATH, DIMENTITY_PATH, OUTPUT_DIR = previous
+
+
+def cli():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+    parser = argparse.ArgumentParser(description="Export year-view JSON data for all parks.")
+    parser.add_argument("--output-base", type=Path, help="Pipeline data directory; writes to <PATH>/year-view-data")
+    args = parser.parse_args()
+    if args.output_base is not None:
+        return run_from_base(args.output_base)
+    return main()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli())
