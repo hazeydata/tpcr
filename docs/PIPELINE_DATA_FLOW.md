@@ -127,6 +127,7 @@ The master orchestrator is **`scripts/run_daily_pipeline.sh`**. Here's the full 
  Step 6:  Forecast Generation  → Generate 2-year predictions at 5-minute resolution
  Step 7:  WTI Calculation      → Compute Wait Time Index per park per day
  Step 7b: Year-View Export     → Write local year-view JSON (s09b_year_view)
+ Step 7c: Year-View Publish    → Staged, off: dry run of the daily publish to hazeydata.ai (separate launchd job)
  Step 8:  Post-Pipeline        → Landing chart, deploy to hazeydata.ai, validation, API restart
 ```
 
@@ -700,15 +701,35 @@ It exports per-park JSON files for the hazeydata.ai interactive heatmap:
 - Reads `<output-base>/wti/wti.parquet` for today and the following 380 days
 - Enriches with headliner ride peak waits from `curves/forecast_parquet/all_forecasts.parquet` and ride names from `dimension_tables/dimentity.csv` (top 3 rides per park)
 - Outputs to `<output-base>/year-view-data/<PARK_CODE>.json`; shadow mode writes to the shadow directory
-- If any park is missing or invalid, logs an error, retains the previous files, and lets the remaining pipeline steps continue
-- Does not publish. To publish, copy the park JSON files to `theme-park-crowd-report/year-view-data/` in hazeydata.ai through a reviewed site PR
+- If any park is missing or invalid, logs an error, retains the previous files, and lets the remaining pipeline steps continue. The step returns `action: failed`, and `pipeline.py` records the step as `failed` in `pipeline_metrics_<date>.json`; the pipeline itself still continues and its exit code is unchanged
+- Does not publish. Publishing is the staged daily publish path below, or a reviewed site PR
 
 Manual run: `python scripts/export_year_view_data.py --output-base <output-base>` or `python pipeline/pipeline.py --output-base <output-base> --step s09b_year_view`.
+
+### Year-View Daily Publish (staged, off)
+**Script:** `scripts/publish_year_view_data.py`  
+**launchd (staged, not installed):** `launchd/com.hazeydata.tpcr-year-view-publish.plist`, 06:45 daily, dry run only
+
+The site keeps two copies of each park file: `theme-park-crowd-report/year-view-data/<PARK>.json` (current page) and the legacy root `year-view-data/<PARK>.json`. Both are public, so a publish writes both, 24 files in all. Each directory also holds `distributions.json`, which this path never touches.
+
+- Reads the 12 park files from `--source` (default `~/hazeydata/pipeline/year-view-data`)
+- Refuses unless all 12 parks are present, each is generated today, has 381 days running consecutively from today, has WTI values from 0 to 100 and headliner peaks from 0 to 600, and has the same keys as the published file
+- Default is a dry run: prints the files that would be committed and writes nothing
+- `--commit` writes the 24 files on the local branch `year-view-publish` of the `--site` checkout, starting from `origin/master`, and commits only when something changed. It never pushes
+- `--push` also pushes `year-view-publish` with a plain push, never a force push, and only when `TPCR_YEAR_VIEW_PUBLISH=on`
+- The hazeydata.ai workflow `year-view-publish.yml` checks that only the 24 files changed and that the data passes the same checks, then opens a pull request into `master`. It never merges. Merging that pull request publishes through the normal master deploy
+- `--site` must be a dedicated hazeydata.ai clone, not the Mini's working checkout `~/hazeydata/hazeydata.ai`, which is behind and has local edits
+- Pushing needs a credential on the Mini that can write `year-view-publish` in hazeydata/hazeydata.ai. None is configured. Adding one, installing the plist, and turning on `--push` need Fred's OK through chief
+
+Dry run: `python scripts/publish_year_view_data.py --source <output-base>/year-view-data --site <dedicated hazeydata.ai clone>`
 
 ### Park WTI Distributions
 **Script:** `scripts/compute_park_wti_distributions.py`  
 Computes per-park percentile distributions (p5, p25, median, p75, p95) from historical WTI. Used by all visual surfaces for "Benedictus" color scaling — a "red day" at MK means busy *for MK*, not compared to all parks.
-- **Output:** `state/park_wti_distributions.json`
+- **Output:** `<output-base>/state/park_wti_distributions.json` (default output base `~/hazeydata/pipeline`)
+- `--output-base PATH` sets the pipeline data directory; the old hardcoded wilma paths are gone
+- `--site-dir PATH` also writes both site copies, `PATH/theme-park-crowd-report/year-view-data/distributions.json` and the legacy `PATH/year-view-data/distributions.json`. Without it, no site file is written
+- Optional pipeline step `s09c_distributions` runs the script for the local state file only. It is not in the daily step order; run it with `python pipeline/pipeline.py --output-base <output-base> --step s09c_distributions`
 
 ### Validation
 **Script:** `src/validate_pipeline_output.py`  
@@ -878,6 +899,7 @@ Each pipeline run records which steps actually executed, enabling cascade logic 
 | `scripts/generate_landing_chart.py` | Landing page chart |
 | `scripts/export_year_view_data.py` | Daily local year-view JSON export (`s09b_year_view`) |
 | `scripts/compute_park_wti_distributions.py` | Per-park WTI percentiles |
+| `scripts/publish_year_view_data.py` | Staged daily year-view publish to the `year-view-publish` branch (dry run by default) |
 | `src/validate_pipeline_output.py` | Post-run validation |
 
 ### ❌ DO NOT USE (Slow/Broken)
@@ -953,7 +975,7 @@ Fred reviewed all open questions. Resolved decisions:
    - **Temporary closures** (breakdowns, weather) — unplanned, short duration
    - **Decision needed:** Should the Discord bot show closed rides with a "Closed" label? Should forecasts exclude scheduled closures?
 
-4. 📋 **TODO: Park WTI distributions in daily pipeline** — `compute_park_wti_distributions.py` updates the color scaling thresholds, but it's not explicitly called in `run_daily_pipeline.sh`. It should run after WTI calculation so the web/Discord/stream always have fresh per-park scales.
+4. 📋 **TODO: Park WTI distributions in daily pipeline** — `compute_park_wti_distributions.py` updates the color scaling thresholds, but it's not explicitly called in `run_daily_pipeline.sh`. Optional step `s09c_distributions` now exists but is not in the daily step order. It should run after WTI calculation so the web/Discord/stream always have fresh per-park scales.
 
 5. ~~**TODO: Accuracy eval with synthetic actuals**~~ ✅ **DONE** — `evaluate_forecast_accuracy.py` now includes synthetic actuals as ground truth (FULL OUTER JOIN with raw ACTUAL). Dramatically increases evaluation coverage.
 

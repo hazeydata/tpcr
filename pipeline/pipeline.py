@@ -32,7 +32,7 @@ from pipeline.config import load_config
 from pipeline.core.logging import PipelineLogger
 from pipeline.core.metrics import PipelineMetrics
 from pipeline.core.paths import log_events_path
-from pipeline.steps import STEP_ORDER
+from pipeline.steps import OPTIONAL_STEPS, STEP_ORDER
 from pipeline.steps.s01_sync import EXIT_SYNC_PARTIAL, SyncPartial, downstream_blocked
 
 # Legacy bridge: keep pipeline_status.json updated for monitoring scripts
@@ -110,8 +110,8 @@ def main():
     # Determine which steps to run
     single_step = args.step is not None
     if single_step:
-        if args.step not in STEP_ORDER:
-            log.error(f"Unknown step: {args.step}. Available: {STEP_ORDER}")
+        if args.step not in STEP_ORDER and args.step not in OPTIONAL_STEPS:
+            log.error(f"Unknown step: {args.step}. Available: {STEP_ORDER + OPTIONAL_STEPS}")
             return 1
         steps = [args.step]
     else:
@@ -148,7 +148,10 @@ def main():
 
             result = module.run(cfg, step_log)
             rows_out = result.get("rows", 0) if isinstance(result, dict) else 0
-            metrics.end_step(step_name, rows_out=rows_out)
+            if isinstance(result, dict) and result.get("action") == "failed":
+                metrics.fail_step(step_name, "step reported failure; see step log")
+            else:
+                metrics.end_step(step_name, rows_out=rows_out)
 
             # Update legacy pipeline_status.json
             if _HAS_PIPELINE_STATUS and not cfg.shadow:

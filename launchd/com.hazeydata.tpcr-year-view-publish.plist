@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Staged, not installed. Runs the year-view publish in dry-run mode: it checks
+  the day's year-view JSON and prints what would be committed, and writes and
+  pushes nothing. Turning on publishing (the push option plus TPCR_YEAR_VIEW_PUBLISH=on)
+  needs Fred's OK through chief. See docs/PIPELINE_DATA_FLOW.md.
+-->
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.hazeydata.tpcr-year-view-publish</string>
+  <key>WorkingDirectory</key><string>/Users/fredhazelton/theme-park-crowd-report</string>
+  <key>ProgramArguments</key><array>
+    <string>/Users/fredhazelton/theme-park-crowd-report/.venv/bin/python</string>
+    <string>scripts/publish_year_view_data.py</string>
+    <string>--source</string>
+    <string>/Users/fredhazelton/hazeydata/pipeline/year-view-data</string>
+    <string>--site</string>
+    <string>/Users/fredhazelton/hazeydata/hazeydata.ai-year-view-publish</string>
+  </array>
+  <key>EnvironmentVariables</key><dict>
+    <key>PATH</key><string>/Users/fredhazelton/theme-park-crowd-report/.venv/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>PYTHONUNBUFFERED</key><string>1</string>
+  </dict>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>6</integer><key>Minute</key><integer>45</integer></dict>
+  <key>StandardOutPath</key><string>/Users/fredhazelton/hazeydata/pipeline/logs/com.hazeydata.tpcr-year-view-publish.log</string>
+  <key>StandardErrorPath</key><string>/Users/fredhazelton/hazeydata/pipeline/logs/com.hazeydata.tpcr-year-view-publish.log</string>
+</dict></plist>
