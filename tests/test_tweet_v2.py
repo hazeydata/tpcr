@@ -292,7 +292,7 @@ class LivePosting(Base):
         post.assert_not_called()
 
     def test_skipped_no_data_exits_0_and_alerts_after_two_days(self):
-        """AC 5a: missing content -> exit 0, log skipped_no_data; one alert on the 2nd consecutive day (state persisted)."""
+        """TPCR-JAN-03 (was AC 5a): missing content -> exit 0, log skipped_no_data; an alert on every skipped day."""
         from datetime import timedelta
         post = mock.Mock(side_effect=AssertionError("posted on a no-data day"))
         d0 = date.fromisoformat(D)
@@ -302,7 +302,7 @@ class LivePosting(Base):
             sent = []
             for i in range(3):
                 day = (d0 + timedelta(days=i)).isoformat()
-                with mock.patch.object(mod, "post_discord", side_effect=sent.append):
+                with mock.patch.object(tweet_v2, "raise_alert", side_effect=lambda m, dry, sf: sent.append(m)):
                     env = {k: "x" for k in ("TWITTER_CONSUMER_KEY", "TWITTER_CONSUMER_SECRET",
                                             "TWITTER_ACCESS_TOKEN", "TWITTER_ACCESS_TOKEN_SECRET")}
                     with mock.patch.object(mod, "load_env"), mock.patch.object(mod, "enforce"), \
@@ -311,13 +311,14 @@ class LivePosting(Base):
                                                          "--history", "h", "--state-file", str(self.state)])
                 self.assertEqual(rc, 0, kind)
                 self.assertIn("skipped_no_data", out)
-                self.assertEqual(len(sent), 0 if i == 0 else 1, (kind, i))  # one alert, on day 2 only
+                self.assertEqual(len(sent), i + 1, (kind, i))  # TPCR-JAN-03: one alert per skipped day
             st = json.loads(tweet_v2.no_data_state_path(self.state).read_text())
             self.assertEqual(st[kind]["streak"], 3)
-            # a gap resets the streak: no new alert on the next isolated skip
+            # a gap resets the streak; the isolated skip still alerts (TPCR-JAN-03)
+            before = len(sent)
             self.assertEqual(tweet_v2.record_no_data(kind, (d0 + timedelta(days=10)).isoformat(), self.state,
                                                      sent.append), 1)
-            self.assertEqual(len(sent), 1)
+            self.assertEqual(len(sent), before + 1)
             tweet_v2.clear_no_data(kind, self.state)
             self.assertNotIn(kind, json.loads(tweet_v2.no_data_state_path(self.state).read_text()))
         post.assert_not_called()
@@ -330,7 +331,7 @@ class LivePosting(Base):
                                                                 generated_at="2026-09-04T06:00:00-04:00"))
         self.state.write_text("{}")
         sent = []
-        with mock.patch.object(wpt, "post_discord", side_effect=sent.append):
+        with mock.patch.object(tweet_v2, "raise_alert", side_effect=lambda m, dry, sf: sent.append(m)):
             rc, out = self.live_alerts(wpt, post, build)
         self.assertEqual(rc, 0); self.assertIn("skipped_stale", out); self.assertEqual(len(sent), 1)
         self.assertIn("skipped_stale", sent[0])
@@ -338,7 +339,7 @@ class LivePosting(Base):
         self.state.write_text(json.dumps({"predicted": {D: {"tweet_id": "P1"}}}))
         sent.clear()
         with mock.patch.object(tweet_v2, "parquet_last_date", return_value="2026-09-04"), \
-             mock.patch.object(wot, "post_discord", side_effect=sent.append):
+             mock.patch.object(tweet_v2, "raise_alert", side_effect=lambda m, dry, sf: sent.append(m)):
             rc, out = self.live_alerts(wot, post, build)
         self.assertEqual(rc, 0); self.assertIn("skipped_stale", out); self.assertEqual(len(sent), 1)
         build.assert_not_called(); post.assert_not_called()
@@ -411,7 +412,7 @@ class LivePosting(Base):
         """AC 2a: unreadable hours -> one park_hours_unreadable alert per run; nothing shows Closed."""
         sent = []
         self.state.write_text("{}")
-        with mock.patch.object(wpt, "post_discord", side_effect=sent.append):
+        with mock.patch.object(tweet_v2, "raise_alert", side_effect=lambda m, dry, sf: sent.append(m)):
             self.live_alerts(wpt, mock.Mock(side_effect=AssertionError("no post expected")),
                              mock.Mock(side_effect=RuntimeError("stop after checks")),
                              extra=["--park-hours", str(self.tmp / "no-such-hours.csv")])
@@ -445,7 +446,7 @@ class LivePosting(Base):
         """Live run for one reference day; alerts go to sent; posting is an error unless state says already posted."""
         post = mock.Mock(side_effect=AssertionError("posted in a streak test"))
         env = {k: "x" for k in ("TWITTER_CONSUMER_KEY", "TWITTER_CONSUMER_SECRET", "TWITTER_ACCESS_TOKEN", "TWITTER_ACCESS_TOKEN_SECRET")}
-        with mock.patch.object(mod, "post_discord", side_effect=sent.append), mock.patch.object(mod, "load_env"), \
+        with mock.patch.object(tweet_v2, "raise_alert", side_effect=lambda m, dry, sf: sent.append(m)), mock.patch.object(mod, "load_env"), \
              mock.patch.object(mod, "enforce"), mock.patch.dict("os.environ", env), \
              mock.patch.object(requests, "post", post), mock.patch.object(tweet_v2, "build", build or self.fake_build):
             return self.run_main(mod, ["--date", day, "--content-dir", str(self.cdir), "--history", "h",
@@ -483,26 +484,26 @@ class LivePosting(Base):
         return result
 
     def test_ac5b_skip_stale_skip_sends_no_data_alert(self):
-        """AC 5b (R5): a stale day neither counts nor resets the streak: skip, stale, skip -> one no-data alert."""
+        """AC 5b (R5) streak, TPCR-JAN-03 alerts: skip, stale, skip -> a no-data alert on each of the two skips."""
         for kind, alerts in self.run_sequence([(0, "skip"), (1, "stale"), (2, "skip")]).items():
-            self.assertEqual(len(alerts), 1, kind)
+            self.assertEqual(len(alerts), 2, kind)
 
     def test_ac5b_skip_ok_skip_sends_no_alert(self):
-        """AC 5b (R5): a fresh data day ends the streak: skip, ok, skip -> no no-data alert."""
+        """AC 5b (R5) streak, TPCR-JAN-03 alerts: skip, ok, skip -> each skip alerts once."""
         for kind, alerts in self.run_sequence([(0, "skip"), (1, "ok"), (2, "skip")]).items():
-            self.assertEqual(alerts, [], kind)
+            self.assertEqual(len(alerts), 2, kind)
 
     def test_ac5b_stale_day_is_not_counted_as_a_skip(self):
-        """B04: skip, stale -> no alert (a stale day must not count as a second no-data day)."""
+        """B04, TPCR-JAN-03: skip, stale -> the skip alerts once (the stale day sends its own skipped_stale alert)."""
         for kind, alerts in self.run_sequence([(0, "skip"), (1, "stale")]).items():
-            self.assertEqual(alerts, [], kind)
-        for kind, alerts in self.run_sequence([(0, "skip"), (1, "skip"), (2, "stale"), (3, "skip")]).items():
             self.assertEqual(len(alerts), 1, kind)
+        for kind, alerts in self.run_sequence([(0, "skip"), (1, "skip"), (2, "stale"), (3, "skip")]).items():
+            self.assertEqual(len(alerts), 3, kind)
 
     def test_ac5b_stale_day_after_a_gap_does_not_bridge(self):
-        """B05: skip D, (no run D+1), stale D+2, skip D+3 -> no alert: a stale day bridges only the next day."""
+        """B05, TPCR-JAN-03: skip D, (no run D+1), stale D+2, skip D+3 -> each of the two skips alerts."""
         for kind, alerts in self.run_sequence([(0, "skip"), (2, "stale"), (3, "skip")]).items():
-            self.assertEqual(alerts, [], kind)
+            self.assertEqual(len(alerts), 2, kind)
 
     def test_ac5b_dry_stale_run_writes_no_bridge_state(self):
         """B06: a dry stale run must not write bridge state; the same call live does."""
@@ -518,16 +519,16 @@ class LivePosting(Base):
     def test_data_rerun_clears_streak_so_next_skip_does_not_alert(self):
         """A05/A06: skip D, rerun D with data, skip D+1 -> streak restarts at 1, no 2-day alert (both scripts)."""
         for kind, alerts in self.run_sequence([(0, "skip"), (0, "ok"), (1, "skip")]).items():
-            self.assertEqual(alerts, [], kind)
+            self.assertEqual(len(alerts), 2, kind)  # TPCR-JAN-03: both occurrences alert
 
     def test_same_day_skip_rerun_does_not_double_count(self):
-        """A04: two no-data runs for the same day keep streak 1 and send no alert."""
+        """A04: two no-data runs for the same day keep streak 1; TPCR-JAN-03: each skipped run alerts."""
         (self.cdir / f"predicted_{D}.json").unlink()
         sent = []
         for _ in range(2):
             rc, _, _ = self.nodata_run(wpt, D, sent)
             self.assertEqual(rc, 0)
-        self.assertEqual(sent, [])
+        self.assertEqual(len(sent), 2)
         self.assertEqual(json.loads(tweet_v2.no_data_state_path(self.state).read_text())["predicted"]["streak"], 1)
 
     def test_dry_run_no_data_writes_no_streak_state(self):
@@ -559,7 +560,7 @@ class LivePosting(Base):
             self.assertIn("2026-10-29 != target", tweet_v2.observed_staleness("h", D))
             sent = []
             build = mock.Mock(side_effect=AssertionError("built on a parquet ending after D"))
-            with mock.patch.object(wot, "post_discord", side_effect=sent.append):
+            with mock.patch.object(tweet_v2, "raise_alert", side_effect=lambda m, dry, sf: sent.append(m)):
                 rc, out = self.live_alerts(wot, mock.Mock(side_effect=AssertionError("posted")), build)
         self.assertEqual(rc, 0); self.assertIn("skipped_stale", out); self.assertEqual(len(sent), 1)
         build.assert_not_called()
@@ -567,7 +568,7 @@ class LivePosting(Base):
     def test_observed_park_hours_unreadable_alerts_once(self):
         """H03: the observed script also checks park hours: one park_hours_unreadable alert per run."""
         sent = []
-        with mock.patch.object(wot, "post_discord", side_effect=sent.append):
+        with mock.patch.object(tweet_v2, "raise_alert", side_effect=lambda m, dry, sf: sent.append(m)):
             self.live_alerts(wot, mock.Mock(side_effect=AssertionError("no post expected")),
                              mock.Mock(side_effect=RuntimeError("stop after checks")),
                              extra=["--park-hours", str(self.tmp / "no-such-hours.csv")])
@@ -635,7 +636,7 @@ class Closures(unittest.TestCase):
                 with mock.patch.object(mod, "load_env"), mock.patch.object(mod, "enforce"), \
                      mock.patch.dict("os.environ", env), mock.patch.object(requests, "post", post), \
                      mock.patch.object(tweet_v2, "build", build), \
-                     mock.patch.object(mod, "post_discord", side_effect=sent.append), \
+                     mock.patch.object(tweet_v2, "raise_alert", side_effect=lambda m, dry, sf: sent.append(m)), \
                      redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                     with self.assertRaises(SystemExit) as cm:
                         mod.main(["--date", D, "--content-dir", str(self.tmp), "--history", "h",

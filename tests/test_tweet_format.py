@@ -359,12 +359,14 @@ class Scripts(Base):
         self.assertEqual(rc, 0); self.assertIn("skipped_before_cutover", out)
 
     def bad_config_predicted(self, when, extra=()):
+        self.sent = []
         self.at(when)
         post = mock.Mock(side_effect=AssertionError("posted with a bad config before any new original"))
         with mock.patch.object(tf, "CONFIG_ERROR", "FileNotFoundError: x"), \
              mock.patch.object(tf, "FIRST_NEW_RUN", datetime.min.replace(tzinfo=timezone.utc)), \
              mock.patch.object(wpt, "load_env"), mock.patch.object(wpt, "enforce"), mock.patch.dict("os.environ", ENV), \
-             mock.patch.object(requests, "post", post), mock.patch.object(wpt, "post_discord") as discord:
+             mock.patch.object(requests, "post", post), \
+             mock.patch.object(tweet_v2, "raise_alert", side_effect=lambda m, dry, sf: self.sent.append(m)) as discord:
             rc, out, err = self.run_main(wpt, ["--date", "2026-10-30", "--content-dir", str(self.cdir), "--history", "h",
                                              "--state-file", str(self.state)])
         self.discord = discord
@@ -373,39 +375,25 @@ class Scripts(Base):
     def test_bad_config_skip_sends_one_discord_alert_naming_config(self):
         rc, out, err, post = self.bad_config_predicted(et(2026, 10, 29, 16, 0))
         self.assertEqual(rc, 0); self.assertIn("skipped_bad_config", out); post.assert_not_called()
-        self.assertEqual(self.discord.call_count, 1)
-        msg = self.discord.call_args[0][0]
+        self.assertEqual(len(self.sent), 1)
+        msg = self.sent[0]
         self.assertIn(str(tf.CONFIG), msg); self.assertIn("forecast original was skipped", msg)
 
-    def test_bad_config_skip_alert_failure_is_logged_and_exits_0(self):  # m37
-        for exc in (requests.exceptions.Timeout("t"), requests.exceptions.ConnectionError("c"), RuntimeError("r")):
-            self.at(et(2026, 10, 29, 16, 0))
-            post = mock.Mock(side_effect=AssertionError("posted with a bad config"))
-            with mock.patch.object(tf, "CONFIG_ERROR", "FileNotFoundError: x"), \
-                 mock.patch.object(tf, "FIRST_NEW_RUN", datetime.min.replace(tzinfo=timezone.utc)), \
-                 mock.patch.object(wpt, "load_env"), mock.patch.object(wpt, "enforce"), mock.patch.dict("os.environ", ENV), \
-                 mock.patch.object(requests, "post", post), mock.patch.object(wpt, "post_discord", side_effect=exc) as d:
-                rc, out, err = self.run_main_caught(wpt, ["--date", "2026-10-30", "--content-dir", str(self.cdir), "--history", "h",
-                                                 "--state-file", str(self.state)])
-            self.assertEqual(rc, 0); self.assertIn("skipped_bad_config", out); post.assert_not_called()
-            self.assertEqual(d.call_count, 1)
-            self.assertIn(f"Discord alert failed ({type(exc).__name__})", err)
-        # Real HTTP failures through the real post_discord: a 500 and a 4xx must be logged too, never silent.
-        for code in (500, 403):
-            self.at(et(2026, 10, 29, 16, 0))
-            calls = []
-            post = self.discord_status_post(calls, code)
-            with mock.patch.object(tf, "CONFIG_ERROR", "FileNotFoundError: x"), \
-                 mock.patch.object(tf, "FIRST_NEW_RUN", datetime.min.replace(tzinfo=timezone.utc)), \
-                 mock.patch.object(wpt, "load_env"), mock.patch.object(wpt, "enforce"), \
-                 mock.patch.dict("os.environ", dict(ENV, DISCORD_BOT_TOKEN=SENTINEL)), \
-                 mock.patch.object(requests, "post", post):
-                rc, out, err = self.run_main(wpt, ["--date", "2026-10-30", "--content-dir", str(self.cdir), "--history", "h",
-                                                 "--state-file", str(self.state)])
-            self.assertEqual(rc, 0); self.assertIn("skipped_bad_config", out)
-            self.assertEqual(len(calls), 1); self.assertTrue(calls[0].startswith(wpt.DISCORD_API))
-            self.assertIn("Discord alert failed (HTTPError)", err)
-            self.assertNotIn(SENTINEL, out + err); self.assertNotIn("discord-error-body", out + err)
+    def test_bad_config_skip_alert_failure_is_logged_and_exits_0(self):  # m37, TPCR-JAN-03 alert file
+        """An unwritable alert file is logged and the bad-config skip still exits 0; the alert is still printed."""
+        blocker = self.tmp / "not-a-dir"; blocker.write_text("x")
+        self.at(et(2026, 10, 29, 16, 0))
+        post = mock.Mock(side_effect=AssertionError("posted with a bad config"))
+        with mock.patch.object(tf, "CONFIG_ERROR", "FileNotFoundError: x"), \
+             mock.patch.object(tf, "FIRST_NEW_RUN", datetime.min.replace(tzinfo=timezone.utc)), \
+             mock.patch.object(wpt, "load_env"), mock.patch.object(wpt, "enforce"), \
+             mock.patch.dict("os.environ", dict(ENV, TPCR_TWEET_ALERT_FILE=str(blocker / "tweet_alerts.log"))), \
+             mock.patch.object(requests, "post", post):
+            rc, out, err = self.run_main_caught(wpt, ["--date", "2026-10-30", "--content-dir", str(self.cdir), "--history", "h",
+                                             "--state-file", str(self.state)])
+        self.assertEqual(rc, 0); self.assertIn("skipped_bad_config", out); post.assert_not_called()
+        self.assertIn("ALERT:", out)
+        self.assertIn("alert file write failed", err)
 
     def discord_status_post(self, calls, code):
         def post(url, **kw):
@@ -562,7 +550,7 @@ class Scripts(Base):
 
 
 class AlertFailureLeavesOutcome(Base):
-    """Every safe_alert site in wti_predicted_tweet.main (:325 closures, :331 no_data, :336 stale, :339 park hours,
+    """Alert sites in wti_predicted_tweet.main (:325 closures, :331 no_data, :336 stale, :339 park hours,
     :384 silent, :389 upload failed, :394 tweet failed, :402 success): an alert that raises, network error or not,
     leaves the run outcome (exit code, saved state, no-data streak, X calls, skip markers) equal to a run whose
     alert succeeds. post_discord is mocked; no X or Discord traffic leaves the process."""
@@ -594,7 +582,13 @@ class AlertFailureLeavesOutcome(Base):
                        mock.patch.object(tweet_v2, "parquet_last_date", return_value=self.D2),
                        mock.patch.object(tweet_v2, "build", self.fake_build)) + tuple(f() for f in patches):
                 st.enter_context(cm)
-            disc = st.enter_context(mock.patch.object(wpt, "post_discord", side_effect=effect))
+            env_alert = {}
+            if effect is not None:
+                blocker = self.tmp / "not-a-dir"; blocker.write_text("x")
+                env_alert = {"TPCR_TWEET_ALERT_FILE": str(blocker / "tweet_alerts.log")}
+            st.enter_context(mock.patch.dict("os.environ", env_alert))
+            disc = st.enter_context(mock.patch.object(tweet_v2, "raise_alert", wraps=tweet_v2.raise_alert))
+            disc2 = st.enter_context(mock.patch.object(wpt, "post_discord", side_effect=effect))
             rc, out, err = Scripts.run_main_caught(self, wpt, ["--date", self.D2, "--content-dir", str(cdir),
                                                               "--history", "h", "--state-file", str(state), *extra])
         nd = tweet_v2.no_data_state_path(state)
@@ -604,17 +598,20 @@ class AlertFailureLeavesOutcome(Base):
             return v
         res = {"rc": rc, "markers": self.MARK.findall(out + err), "state": wallclock_free(json.loads(state.read_text())),
                "no_data": json.loads(nd.read_text()) if nd.exists() else None,
-               "x_calls": [u for u, _ in calls], "alerts": disc.call_count}
+               "x_calls": [u for u, _ in calls], "alerts": disc.call_count + disc2.call_count}
         return res, err
 
-    def check(self, **kw):
+    def check(self, discord_site=False, **kw):
         base, base_err = self.outcome("base", None, **kw)
         self.assertGreaterEqual(base["alerts"], 1, "scenario never reaches its alert site")
         self.assertNotIn("Discord alert failed", base_err)
         for i, exc in enumerate(self.FAILS):
-            got, err = self.outcome(i, exc, **kw)
+            got, err = self.outcome(i, exc if discord_site else OSError("alert file"), **kw)
             self.assertEqual(got, base, f"alert raising {type(exc).__name__} changed the run outcome")
-            self.assertIn(f"Discord alert failed ({type(exc).__name__})", err)
+            if discord_site:
+                self.assertIn(f"Discord alert failed ({type(exc).__name__})", err)
+            else:
+                self.assertIn("alert file write failed", err)
         return base
 
     def test_closures_alert_failure_keeps_exit_1(self):  # :325
@@ -653,7 +650,7 @@ class AlertFailureLeavesOutcome(Base):
         self.assertEqual(base["rc"], ("exit", 1)); self.assertNotIn(self.D2, base["state"]["predicted"])
 
     def test_success_alert_failure_keeps_tweet_and_state(self):  # :402
-        base = self.check()
+        base = self.check(discord_site=True)
         self.assertIsNone(base["rc"]); self.assertIn("Done.", base["markers"])
         self.assertEqual(base["state"]["predicted"][self.D2]["tweet_id"], "PRED-OUT")
 
@@ -689,7 +686,7 @@ class ReplyTiers(Base):
         with mock.patch.object(tweet_v2, "now", return_value=et(2026, 10, 30, 8, 30)), \
              mock.patch.object(tf, "REPLY_TIERS", None), mock.patch.object(tf, "TIERS_ERROR", "reply_tier_a/reply_tier_b unset"), \
              mock.patch.object(wot, "load_env"), mock.patch.object(wot, "enforce"), mock.patch.dict("os.environ", keys), \
-             mock.patch.object(requests, "post", post), mock.patch.object(wot, "post_discord", side_effect=sent.append), \
+             mock.patch.object(requests, "post", post), mock.patch.object(tweet_v2, "raise_alert", side_effect=lambda m, dry, sf: sent.append(m)), \
              mock.patch.object(tweet_v2, "build", side_effect=AssertionError("built")):
             rc, out, err = self.run_main(wot, ["--date", D, "--content-dir", str(self.cdir), "--history", "h",
                                                "--state-file", str(self.state), "--out", str(self.tmp / "o")])

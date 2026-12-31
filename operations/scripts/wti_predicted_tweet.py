@@ -282,7 +282,9 @@ def safe_alert(message):
         return False
 
 
+@tweet_v2.alert_crashes("predicted")
 def main(argv=None):
+    global STATE_FILE
     args = tweet_v2.parse_args("predicted", argv)
     dry = tweet_v2.dry_run_requested(args)
     if dry:
@@ -291,11 +293,16 @@ def main(argv=None):
         guard = guard_status()
     else:
         load_env()
-        enforce(preflight)
+        try:
+            enforce(preflight)
+        except SystemExit:
+            ref = args.date or tweet_v2.default_reference_date("predicted")
+            sf = Path(args.state_file) if args.state_file else STATE_FILE
+            tweet_v2.raise_alert(f"WTI predicted tweet skipped ref={ref}: tweet guard blocked the run; nothing posted", dry, sf)
+            raise
         guard = "enforced"
 
     reference_date = args.date or tweet_v2.default_reference_date("predicted")
-    global STATE_FILE
     state_file = STATE_FILE = Path(args.state_file) if args.state_file else STATE_FILE
     print(f"WTI Predicted Tweet \u2014 {date.today().isoformat()} (ref={reference_date})")
 
@@ -304,39 +311,41 @@ def main(argv=None):
                     "TWITTER_ACCESS_TOKEN", "TWITTER_ACCESS_TOKEN_SECRET"]:
             if not os.environ.get(key):
                 print(f"ERROR: {key} not set", file=sys.stderr)
+                tweet_v2.raise_alert(f"WTI predicted tweet skipped ref={reference_date}: {key} not set; nothing posted", dry, state_file)
                 sys.exit(1)
 
     if not dry and tweet_v2.now() < tweet_format.FIRST_NEW_RUN:
         # TPCR-TWEET-RESTYLE-CUTOVER: new-format originals start at FIRST_NEW_RUN (config/tweet_format.json).
         print(f"skipped_before_cutover ref={reference_date}: new-format originals start "
               f"{tweet_format.FIRST_NEW_RUN.isoformat()}; nothing posted")
+        tweet_v2.raise_alert(f"WTI predicted tweet skipped_before_cutover ref={reference_date}: nothing posted", dry, state_file)
         return 0
 
     blocked = None if dry else tweet_format.original_run_blocked(state_file)
     if blocked:
         print(f"ERROR skipped_bad_config ref={reference_date}: {blocked}; nothing posted", file=sys.stderr)
         print(f"skipped_bad_config ref={reference_date}: nothing posted")
-        # One Discord alert per skipped run (post_discord is a no-op without DISCORD_BOT_TOKEN: stderr only).
+        # One local alert per skipped run through tweet_v2.raise_alert.
         # Skips repeat every 4 PM until the config is fixed; a fixed config resumes the next run.
         # An alert failure (timeout, ConnectionError, HTTP non-2xx, anything) is logged and the skip still exits 0.
         try:
-            post_discord(f":warning: **WTI Predicted Tweet** \u2014 ref={reference_date}: config {tweet_format.CONFIG} "
+            tweet_v2.raise_alert(f":warning: **WTI Predicted Tweet** \u2014 ref={reference_date}: config {tweet_format.CONFIG} "
                          "missing/invalid; the forecast original was skipped, nothing posted. Every 4 PM original is "
-                         "skipped until the config is fixed."[:1900])
+                         "skipped until the config is fixed."[:1900], False, state_file)
         except Exception as exc:  # no secrets: exception type only
-            print(f"ERROR skipped_bad_config ref={reference_date}: Discord alert failed ({type(exc).__name__}); "
+            print(f"ERROR skipped_bad_config ref={reference_date}: local alert failed ({type(exc).__name__}); "
                   "run still skipped, exit 0", file=sys.stderr)
         return 0
 
-    if not tweet_v2.check_closures("predicted", reference_date, args.closures, print if dry else safe_alert):
+    if not tweet_v2.check_closures("predicted", reference_date, args.closures, lambda m: tweet_v2.raise_alert(m, dry, state_file)):
         sys.exit(1)  # R3: bad or missing closures.csv fails the run before any post
 
     raw, content = load_content(reference_date, args.content_dir)
     if not content:
-        # AC 5a (closed-row R2): missing data is a skip, not a failure -> exit 0; alert after 2 days in a row
-        tweet_v2.record_no_data("predicted", reference_date, state_file, safe_alert if not dry else print, dry)
+        # AC 5a (closed-row R2): missing data is a skip, not a failure -> exit 0; alert on each occurrence
+        tweet_v2.record_no_data("predicted", reference_date, state_file, lambda m: tweet_v2.raise_alert(m, dry, state_file), dry)
         return 0
-    alert = print if dry else safe_alert
+    alert = lambda m: tweet_v2.raise_alert(m, dry, state_file)
     stale = tweet_v2.forecast_staleness(raw, reference_date)
     if stale:  # AC 16: old content never posts
         tweet_v2.record_stale("predicted", reference_date, stale, alert, state_file, dry)
@@ -364,6 +373,7 @@ def main(argv=None):
             print(f"WARNING: v2 card build failed \u2014 {build_error}", file=sys.stderr)
         if arts.get("skipped_all_closed"):  # closed-row R1: every park closed -> no forecast, no reply
             print(f"skipped_all_closed ref={reference_date}: every park closed; nothing posted")
+            tweet_v2.raise_alert(f"WTI predicted tweet skipped_all_closed ref={reference_date}: every park closed; nothing posted", dry, state_file)
             if dry:
                 tweet_v2.write_manifest(work, {"would_post": False, "mode": "dry-run", "kind": "predicted",
                                                "reference_date": reference_date, "result": "skipped_all_closed"})
@@ -372,27 +382,54 @@ def main(argv=None):
         if arts.get("F") and not tweet_text and not build_error:
             build_error = "no approved copy for this case (edge copy v2); staying silent"
         f = arts.get("F") if tweet_text else None
+        text_only = False
+        if not f and not (arts.get("F") and not tweet_text):  # TPCR-JAN-03: card failed; use its text if the facts were written
+            fallback = tweet_v2.text_only_fallback("predicted", work, reference_date)
+            if fallback:
+                tweet_text, text_only = fallback, True
         print(f"\nTweet ({len(tweet_text or '')} chars, ref={reference_date}):\n{tweet_text}\n")
 
         if dry:
+            if text_only:
+                print(f"TEXT_ONLY kind=predicted ref={reference_date}: card not built ({build_error}); would post text without the card")
+                alert(f"WTI predicted tweet ref={reference_date}: card not built ({build_error}); text-only post would go out")
+            elif not f:
+                alert(f"WTI predicted tweet skipped ref={reference_date}: {build_error or 'no forecast card'}; nothing posted")
             tweet_v2.write_manifest(work, {
-                "would_post": bool(f), "mode": "dry-run", "kind": "predicted", "reference_date": reference_date,
+                "would_post": bool(f or text_only), "text_only": text_only, "mode": "dry-run", "kind": "predicted", "reference_date": reference_date,
                 "posts_at": f"{(date.fromisoformat(reference_date) - timedelta(days=1)).isoformat()} 16:00 America/New_York",
                 "tweet_text": tweet_text, "media": str(f["mp4"]) if f else None,
                 "alt_text": f["alt"] if f else None, "build_error": build_error, "guard_status": guard,
                 "would_save_state": f'predicted["{reference_date}"] in {state_file}',
             })
-            return 0 if f else 1
+            return 0 if (f or text_only) else 1
 
-        # Fred, Oct 26 2026: "Stay silent on missing-data days". No card = no tweet (edge copy v2 E1/E6/E7).
+        def post_text_only(reason):
+            print(f"TEXT_ONLY kind=predicted ref={reference_date}: {reason}; posting text without the card")
+            alert(f"WTI predicted tweet ref={reference_date}: {reason}; attempting text-only post"[:1900])
+            tid = post_tweet(tweet_text)
+            if tid is tweet_v2.ID_MISSING:
+                save_state(None, reference_date)
+                alert(f"WTI predicted tweet posted text-only, id missing ref={reference_date}: record it with operations/scripts/tweet_state_record.py before 8:30 AM ET")
+                return None
+            if not tid:
+                alert(f"WTI predicted tweet skipped ref={reference_date}: text-only post failed (Twitter API error); nothing posted")
+                sys.exit(1)
+            save_state(tid, reference_date)
+            print("Done.")
+            return None
+
+        # TPCR-JAN-03: a card that can't be built no longer silences the post when its text can be built.
+        if not f and text_only:
+            return post_text_only(f"card not built ({build_error})")
         if not f:
             print(f"SILENT: no forecast card for {reference_date} ({build_error}); nothing posted")
-            safe_alert(f":mute: **WTI Predicted Tweet** \u2014 ref={reference_date}: card not built, staying silent ({build_error})"[:1900])
+            alert(f":mute: **WTI Predicted Tweet** \u2014 ref={reference_date}: card not built, staying silent ({build_error})"[:1900])
             return None
         media_id = upload_media(f["mp4"], f["alt"])
         if not media_id:
             print("SILENT: video upload failed; nothing posted", file=sys.stderr)
-            safe_alert(f":x: **WTI Predicted Tweet** \u2014 ref={reference_date}: video upload failed, nothing posted")
+            alert(f"WTI predicted tweet skipped ref={reference_date}: video upload failed; nothing posted")
             sys.exit(1)
 
         tweet_id = post_tweet(tweet_text, media_id=media_id)
@@ -405,7 +442,7 @@ def main(argv=None):
                        "before 8:30 AM ET or the reply stays silent. " + tweet_v2.PROFILE_URL)
             return None
         if not tweet_id:
-            safe_alert(":x: **WTI Predicted Tweet** \u2014 Twitter API error, tweet failed")
+            alert(f"WTI predicted tweet skipped ref={reference_date}: Twitter API error, tweet failed; nothing posted")
             sys.exit(1)
 
         save_state(tweet_id, reference_date)
