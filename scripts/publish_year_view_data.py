@@ -6,7 +6,8 @@ Reads <PARK>.json for the 12 parks from --source (default
 24 copies in a hazeydata.ai checkout (theme-park-crowd-report/year-view-data/
 and the legacy root year-view-data/).
 
-Default is a dry run: it prints what would be committed and changes nothing.
+Every run first fetches origin and synchronizes the dedicated site clone.
+Default is a dry run: it prints what would be committed and writes no publish data.
 --commit writes the 24 files on the local branch year-view-publish of --site,
 on top of origin/master, and commits only when something changed. It never
 pushes. --push also pushes that branch with a plain (non-force) push, and only
@@ -19,6 +20,7 @@ import argparse
 import json
 import math
 import os
+import stat
 import subprocess
 import sys
 from datetime import date, timedelta
@@ -61,7 +63,56 @@ def exporter_week(week, start, today):
     return (last_day - first_day).days + 1 >= 5
 
 
+MAX_FILE_BYTES = 64 * 1024  # Real files are about 13.5 KB; leaves nearly 5x headroom.
+
+
+def local_file_error(root, rel):
+    root = Path(root)
+    path = root / rel
+    current = root
+    for part in Path(rel).parts:
+        current = current / part
+        if current.is_symlink():
+            return f"{rel}: symlink not allowed"
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return f"missing {rel}"
+    if not stat.S_ISREG(info.st_mode):
+        return f"{rel}: not a regular file"
+    if info.st_mode & 0o111:
+        return f"{rel}: executable file not allowed"
+    if info.st_size > MAX_FILE_BYTES:
+        return f"{rel}: {info.st_size} bytes exceeds limit of {MAX_FILE_BYTES}"
+    return None
+
+def git_file_errors(root, rev):
+    out = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "-l", "-z", rev, "--", *sorted(TARGETS)],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    found = {}
+    for item in out.split("\0"):
+        if item:
+            meta, path = item.split("\t", 1)
+            found[path] = meta.split()
+    errors = []
+    for path in sorted(TARGETS):
+        if path not in found:
+            errors.append(f"missing {path} in {rev}")
+            continue
+        mode, kind, _, size = found[path]
+        if mode == "120000":
+            errors.append(f"{path}: symlink not allowed")
+        elif mode != "100644" or kind != "blob":
+            errors.append(f"{path}: file mode {mode} not allowed; expected 100644")
+        elif int(size) > MAX_FILE_BYTES:
+            errors.append(f"{path}: {size} bytes exceeds limit of {MAX_FILE_BYTES}")
+    return errors
+
 def check_park(park, raw, today):
+    if len(raw) > MAX_FILE_BYTES:
+        raise Refused(f"{park}: {len(raw)} bytes exceeds limit of {MAX_FILE_BYTES}")
     try:
         data = json.loads(raw)
     except ValueError as e:
@@ -117,6 +168,9 @@ def check_source(source, today):
         raise Refused(f"missing parks: {', '.join(missing)}")
     files = {}
     for park in PARKS:
+        error = local_file_error(source, f"{park}.json")
+        if error:
+            raise Refused(error)
         raw = (source / f"{park}.json").read_bytes()
         data = check_park(park, raw, today)
         files[park] = (raw, data)
@@ -124,6 +178,7 @@ def check_source(source, today):
 
 
 def check_schema_against_site(site, files):
+    check_site_files(site)
     for park, (_, data) in files.items():
         path = Path(site) / SITE_DIRS[0] / f"{park}.json"
         if not path.is_file():
@@ -189,6 +244,69 @@ def check_branch_history(site):
         raise Refused(f"{BRANCH} contains earlier commits outside the 24 year-view files: {', '.join(sorted(bad))}")
 
 
+def is_ancestor(site, a, b):
+    return git(site, "merge-base", "--is-ancestor", a, b, check=False).returncode == 0
+
+
+def ref_exists(site, ref):
+    return git(site, "rev-parse", "--verify", "-q", ref, check=False).returncode == 0
+
+
+def fetch_remote(site):
+    remote = f"refs/remotes/origin/{BRANCH}"
+    listing = git(site, "ls-remote", "--heads", "origin", "refs/heads/master", f"refs/heads/{BRANCH}").stdout
+    names = {line.split("\t", 1)[1] for line in listing.splitlines() if "\t" in line}
+    if "refs/heads/master" not in names:
+        raise Refused("origin has no master branch")
+    specs = ["refs/heads/master:refs/remotes/origin/master"]
+    if f"refs/heads/{BRANCH}" in names:
+        specs.append(f"refs/heads/{BRANCH}:{remote}")
+    git(site, "fetch", "--no-tags", "origin", *specs)
+    if f"refs/heads/{BRANCH}" not in names and ref_exists(site, remote):
+        git(site, "update-ref", "-d", remote)
+    return f"refs/heads/{BRANCH}" in names
+
+
+def check_git_files(site, rev):
+    errors = git_file_errors(site, rev)
+    if errors:
+        raise Refused("; ".join(errors))
+
+
+def check_site_files(site):
+    errors = [local_file_error(site, path) for path in TARGETS]
+    errors = [e for e in errors if e]
+    if errors:
+        raise Refused("; ".join(errors))
+
+
+def sync_site(site):
+    site = Path(site)
+    if git(site, "status", "--porcelain").stdout.strip():
+        raise Refused("--site checkout has uncommitted changes")
+    remote_exists = fetch_remote(site)
+    local = f"refs/heads/{BRANCH}"
+    remote = f"refs/remotes/origin/{BRANCH}"
+    branch = git(site, "branch", "--show-current").stdout.strip()
+    if branch != BRANCH:
+        if ref_exists(site, local):
+            raise Refused(f"local branch {BRANCH} exists; check it out first")
+        start = remote if remote_exists else "refs/remotes/origin/master"
+        check_git_files(site, start)
+        git(site, "switch", "-c", BRANCH, start)
+    check_branch_history(site)
+    if remote_exists:
+        if is_ancestor(site, local, remote):
+            git(site, "merge", "--ff-only", remote)
+        elif not is_ancestor(site, remote, local):
+            raise Refused(f"local {BRANCH} has diverged from origin/{BRANCH}; refusing to publish")
+    if not is_ancestor(site, "refs/remotes/origin/master", "HEAD"):
+        git(site, "merge", "--no-edit", "refs/remotes/origin/master")
+    check_branch_history(site)
+    check_git_files(site, local)
+    check_site_files(site)
+
+
 def commit_local(site, files, today):
     site = Path(site)
     branch = git(site, "branch", "--show-current").stdout.strip()
@@ -223,7 +341,14 @@ def commit_local(site, files, today):
 def push_branch(site):
     if os.environ.get("TPCR_YEAR_VIEW_PUBLISH") != "on":
         raise Refused("--push needs TPCR_YEAR_VIEW_PUBLISH=on")
+    remote_exists = fetch_remote(site)
+    local = f"refs/heads/{BRANCH}"
+    if not is_ancestor(site, "refs/remotes/origin/master", local):
+        raise Refused("origin/master changed since this run started; rerun to synchronize")
+    if remote_exists and not is_ancestor(site, f"refs/remotes/origin/{BRANCH}", local):
+        raise Refused(f"origin/{BRANCH} changed since this run started; refusing to publish")
     check_branch_history(site)
+    check_git_files(site, local)
     git(site, "push", "origin", f"refs/heads/{BRANCH}:refs/heads/{BRANCH}")
 
 
@@ -242,10 +367,11 @@ def main(argv=None):
             raise Refused("--push needs TPCR_YEAR_VIEW_PUBLISH=on")
         files = check_source(args.source, args.today)
         print(f"source OK: {len(files)} parks, generated {args.today.isoformat()}")
+        sync_site(args.site)
         if not (args.commit or args.push):
             check_schema_against_site(args.site, files)
             changes = plan(args.site, files)
-            print("dry run: nothing written")
+            print("dry run: dedicated clone synchronized with origin; no publish data written or pushed")
             if changes:
                 print(f"would commit {len(changes)} files to {BRANCH}:")
                 for c in changes:

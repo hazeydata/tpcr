@@ -57,7 +57,10 @@ def env(tmp_path):
     git(site, "config", "user.email", "test@example.com")
     git(site, "add", "-A")
     git(site, "commit", "-q", "-m", "base")
-    git(site, "update-ref", "refs/remotes/origin/master", "HEAD")
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "master", str(remote))
+    git(site, "remote", "add", "origin", str(remote))
+    git(site, "push", "-q", "origin", "master")
     return source, site, today
 
 
@@ -94,7 +97,7 @@ def test_unchanged_data_makes_no_commit(env, capsys):
         for park in pub.PARKS:
             shutil.copyfile(source / f"{park}.json", site / d / f"{park}.json")
     git(site, "commit", "-qam", "published")
-    git(site, "update-ref", "refs/remotes/origin/master", "HEAD")
+    git(site, "push", "-q", "origin", "master")
     head = git(site, "rev-parse", "HEAD")
     assert run(source, site, today) == 0
     assert "nothing would be committed" in capsys.readouterr().out
@@ -223,7 +226,7 @@ def test_allows_merging_unrelated_changes_from_master(env):
     git(site, "switch", "-q", "master")
     (site / "index.html").write_text("changed on master")
     git(site, "commit", "-qam", "master change")
-    git(site, "update-ref", "refs/remotes/origin/master", "HEAD")
+    git(site, "push", "-q", "origin", "master")
     git(site, "switch", "-q", pub.BRANCH)
     assert run(source, site, today, "--commit") == 0
     assert (site / "index.html").read_text() == "changed on master"

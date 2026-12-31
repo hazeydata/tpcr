@@ -69,7 +69,10 @@ def test_real_wti_tuesday_and_wednesday_export(tmp_path, monkeypatch, day, capsy
         (site / d / "distributions.json").write_text('{"ALL":{}}')
     git(site, "add", "-A")
     git(site, "commit", "-q", "-m", "base")
-    git(site, "update-ref", "refs/remotes/origin/master", "HEAD")
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "master", str(remote))
+    git(site, "remote", "add", "origin", str(remote))
+    git(site, "push", "-q", "origin", "master")
 
     args = ["--source", str(source), "--site", str(site), "--today", day.isoformat()]
     assert pub.main(args) == 0

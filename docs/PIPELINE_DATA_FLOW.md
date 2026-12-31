@@ -714,7 +714,9 @@ The site keeps two copies of each park file: `theme-park-crowd-report/year-view-
 
 - Reads the 12 park files from `--source` (default `~/hazeydata/pipeline/year-view-data`)
 - Refuses unless all 12 parks are present, each is generated today, has 381 days running consecutively from today, has WTI values from 0 to 100 and headliner peaks from 0 to 600, and has the same keys as the published file. Headliner weeks must be Mondays with at least five days in the forecast window, at most five weeks, as `scripts/export_year_view_data.py` writes them; on Tuesday and Wednesday this can include the current week, which starts on the preceding Monday
-- Default is a dry run: prints the files that would be committed and writes nothing
+- Every run, including a dry run, first fetches `master` and `year-view-publish` from origin and synchronizes the dedicated clone. It fast-forwards the local publish branch to origin and merges the latest `origin/master`. Unpushed local commits are kept only if they are ahead of origin; a diverged branch is refused. If fetching fails, the run refuses. Immediately before pushing, it fetches again and refuses if origin changed during the run
+- The source files and the 24 site copies must be regular files with git mode `100644`, at most 65,536 bytes (64 KiB) each. Symlinks, executable files and larger files are refused, including immediately before a push
+- Default is a dry run: after synchronizing the dedicated clone, it prints the files that would be committed and writes no publish data
 - `--commit` writes the 24 files on the local branch `year-view-publish` of the `--site` checkout, starting from `origin/master`, and commits only when something changed. It never pushes. Both `--commit` and `--push` refuse if earlier commits on that branch, not on `origin/master`, changed anything other than the 24 files
 - `--push` also pushes `year-view-publish` with a plain push, never a force push, and only when `TPCR_YEAR_VIEW_PUBLISH=on`
 - The hazeydata.ai workflow `year-view-publish.yml` checks that only the 24 files changed and that the data passes the same checks, then opens a pull request into `master`. It never merges. Merging that pull request publishes through the normal master deploy
@@ -722,6 +724,16 @@ The site keeps two copies of each park file: `theme-park-crowd-report/year-view-
 - Pushing `year-view-publish` needs a credential on the Mini. The Mac Mini needs a fine-grained GitHub token limited to hazeydata/hazeydata.ai, with Contents: read and write (and the default Metadata: read-only), stored on the Mini for this job only. A GitHub ruleset on master in hazeydata/hazeydata.ai must require pull requests, block force pushes and deletions, and have no bypass for this token, because the token itself cannot be limited to one branch. The repo setting "Allow GitHub Actions to create and approve pull requests" must also be enabled so the workflow can open pull requests. None of this has been set up by this change. Adding the credential, installing the plist, and turning on `--push` need Fred's OK through chief
 
 Dry run: `python scripts/publish_year_view_data.py --source <output-base>/year-view-data --site <dedicated hazeydata.ai clone>`
+
+#### Enable order
+Enable in this order, only after Fred approves through chief:
+1. Create the ruleset on `master`: require pull requests, block force pushes and deletions, and give no bypass to the Mac Mini token or to GitHub Actions. A push to `year-view-publish` runs that branch's own workflow file, so this ruleset is what stops a changed workflow from writing to `master`.
+2. Create the fine-grained token for hazeydata/hazeydata.ai only, with Contents read and write. Store it for this job only, never in the remote URL or git config, and do not reuse the Mac Mini's `gh` login.
+3. Turn on the Actions setting that lets workflows create pull requests.
+4. Create the dedicated site clone on the Mac Mini and install the launchd plist in dry-run mode.
+5. Add `--push` and `TPCR_YEAR_VIEW_PUBLISH=on` only after a clean dry run on the Mac Mini. The deploy card must cite that passing dry run.
+
+Chief must read back the master ruleset (step 1) and the Actions pull-request setting (step 3), because the quality-gate reviewer received 403 when trying to read them.
 
 ### Park WTI Distributions
 **Script:** `scripts/compute_park_wti_distributions.py`  
