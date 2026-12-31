@@ -158,3 +158,96 @@ def test_train_shadow_entity_handles_nullable_pd_na(tmp_path: Path) -> None:
     assert meta is not None
     assert meta["n_total"] == 140
     assert (tmp_path / "models" / "EU01" / "model_baseline.json").exists()
+
+
+def _cli_args(tmp_path: Path, cutoff: str = "2026-11-30", extra: tuple[str, ...] = ()) -> list[str]:
+    return [
+        "shadow_s06b_backtest",
+        "--input-dir", str(tmp_path / "input"),
+        "--output-dir", str(tmp_path / "output"),
+        "--train-cutoff", cutoff,
+        "--eval-start", "2026-12-01",
+        "--eval-end", "2026-12-29",
+        *extra,
+    ]
+
+
+@pytest.mark.parametrize("cutoff", ["2026-12-01", "2026-12-10"])
+def test_cli_rejects_overlapping_train_and_eval_dates(tmp_path, monkeypatch, capsys, cutoff):
+    import sys
+    from pipeline.backtest import shadow_s06b_backtest as harness
+
+    monkeypatch.setattr(sys, "argv", _cli_args(tmp_path, cutoff=cutoff))
+    with pytest.raises(SystemExit) as exc:
+        harness.main()
+    assert exc.value.code == 2
+    assert "must be before evaluation start" in capsys.readouterr().err
+    assert not (tmp_path / "output").exists()
+
+    with pytest.raises(ValueError, match="must be before evaluation start"):
+        harness.run_backtest(
+            input_dir=tmp_path / "input",
+            output_dir=tmp_path / "output",
+            train_cutoff=date.fromisoformat(cutoff),
+            eval_start=date(2026, 12, 1),
+            eval_end=date(2026, 12, 29),
+            clean_start=date(2026, 12, 4),
+            holiday_start=date(2026, 12, 20),
+            holiday_end=date(2026, 12, 29),
+        )
+
+
+def _save_fake_model(tmp_path: Path, entity: str = "AK01", **overrides) -> Path:
+    from pipeline.steps.s07_training import BASELINE_FEATURES
+
+    entity_dir = tmp_path / "output" / "models" / entity
+    entity_dir.mkdir(parents=True, exist_ok=True)
+    (entity_dir / "model_baseline.json").write_text("{}")
+    meta = {
+        "train_cutoff": "2026-11-30",
+        "max_park_date": "2026-11-30",
+        "features": list(BASELINE_FEATURES),
+        **overrides,
+    }
+    (entity_dir / "metadata_baseline.json").write_text(json.dumps(meta))
+    return entity_dir
+
+
+def test_cli_rejects_existing_model_directory_for_training(tmp_path, monkeypatch, capsys):
+    import sys
+    from pipeline.backtest import shadow_s06b_backtest as harness
+
+    entity_dir = _save_fake_model(tmp_path)
+    before = (entity_dir / "metadata_baseline.json").read_text()
+    monkeypatch.setattr(sys, "argv", _cli_args(tmp_path))
+    with pytest.raises(SystemExit) as exc:
+        harness.main()
+    assert exc.value.code == 2
+    assert "is not empty" in capsys.readouterr().err
+    assert (entity_dir / "metadata_baseline.json").read_text() == before
+
+    harness._validate_run(tmp_path / "output", date(2026, 11, 30), date(2026, 12, 1), date(2026, 12, 29), skip_train=True)
+    harness._validate_run(tmp_path / "fresh", date(2026, 11, 30), date(2026, 12, 1), date(2026, 12, 29), skip_train=False)
+
+
+@pytest.mark.parametrize("overrides", [
+    {"train_cutoff": "2026-11-29"},
+    {"max_park_date": "2026-12-01"},
+    {"features": ["recent_level"]},
+    None,
+])
+def test_cli_rejects_incompatible_reused_models(tmp_path, monkeypatch, capsys, overrides):
+    import sys
+    from pipeline.backtest import shadow_s06b_backtest as harness
+
+    _save_fake_model(tmp_path, "AK01")
+    entity_dir = _save_fake_model(tmp_path, "AK02", **(overrides or {}))
+    if overrides is None:
+        (entity_dir / "metadata_baseline.json").unlink()
+    monkeypatch.setattr(sys, "argv", _cli_args(tmp_path, extra=("--skip-rebuild", "--skip-train")))
+    with pytest.raises(SystemExit) as exc:
+        harness.main()
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "AK02" in err
+    assert "saved model" in err.lower()

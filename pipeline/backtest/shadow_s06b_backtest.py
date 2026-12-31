@@ -1,10 +1,25 @@
 """Repeatable shadow back-test for s06b training-data rebuild (without rev2).
 
 Rebuilds per-park actuals training data strictly up to --train-cutoff via
-s06b_training_data, trains 6-feature baseline XGBoost models matching
-s07_training.py (no rev2 recent-level feature, no live wiring), generates
+s06b_training_data, trains 6-feature baseline XGBoost models with the same
+features and hyperparameters as s07_training.py (no rev2 recent-level feature,
+no live wiring), generates
 out-of-sample forecasts and WTI matching s08_forecast.py and s09_wti.py, and
 compares shadow vs live forecasts against observed WTI from wti_accuracy.parquet.
+
+Usage:
+    python -m pipeline.backtest.shadow_s06b_backtest --input-dir SNAPSHOT \
+        --output-dir SHADOW --train-cutoff 2026-11-30 \
+        --eval-start 2026-12-01 --eval-end 2026-12-29
+
+--train-cutoff must be earlier than --eval-start. A training run requires an
+empty or absent OUTPUT_DIR/models. To score saved models again, pass
+--skip-train; the harness then checks every saved model's metadata against the
+requested cutoff.
+
+Missing features differ from live s07: live s07 fills missing feature values
+with 0 and keeps the row, while this harness drops rows with any missing feature
+value. The recorded back-test used the dropping behavior.
 """
 
 from __future__ import annotations
@@ -547,6 +562,53 @@ def _check_live_unmapped_season_years(
     }
 
 
+def _validate_run(
+    output_dir: Path,
+    train_cutoff: date,
+    eval_start: date,
+    eval_end: date,
+    skip_train: bool,
+) -> None:
+    """Reject overlapping windows and unsafe model-directory reuse before writing."""
+    if train_cutoff >= eval_start:
+        raise ValueError(
+            f"Training cutoff {train_cutoff} must be before evaluation start {eval_start}"
+        )
+    if eval_end < eval_start:
+        raise ValueError(
+            f"Evaluation end {eval_end} is before evaluation start {eval_start}"
+        )
+
+    models_dir = output_dir / "models"
+    if not skip_train:
+        if models_dir.exists() and (not models_dir.is_dir() or any(models_dir.iterdir())):
+            raise ValueError(
+                f"Model directory {models_dir} is not empty. Use a new output directory, "
+                "or pass --skip-train to score the saved models."
+            )
+        return
+
+    model_files = sorted(models_dir.glob("*/model_baseline.json"))
+    if not model_files:
+        raise ValueError(f"--skip-train needs saved models in {models_dir}")
+    for model_path in model_files:
+        entity = model_path.parent.name
+        meta_path = model_path.with_name("metadata_baseline.json")
+        try:
+            meta = json.loads(meta_path.read_text())
+            saved_cutoff = date.fromisoformat(meta["train_cutoff"])
+            max_date = date.fromisoformat(meta["max_park_date"])
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ValueError(f"Cannot verify saved model {entity}: {meta_path} is missing or invalid") from exc
+        if saved_cutoff != train_cutoff or max_date > train_cutoff or max_date >= eval_start:
+            raise ValueError(
+                f"Saved model {entity} has cutoff {saved_cutoff} and last training date {max_date}; "
+                f"requested cutoff {train_cutoff}, evaluation start {eval_start}"
+            )
+        if meta.get("features") != list(BASELINE_FEATURES):
+            raise ValueError(f"Saved model {entity} does not use the six baseline features")
+
+
 def run_backtest(
     input_dir: Path,
     output_dir: Path,
@@ -561,6 +623,7 @@ def run_backtest(
     skip_rebuild: bool = False,
     skip_train: bool = False,
 ) -> dict:
+    _validate_run(output_dir, train_cutoff, eval_start, eval_end, skip_train)
     output_dir.mkdir(parents=True, exist_ok=True)
     cfg = PipelineConfig(
         output_base=input_dir,
@@ -681,6 +744,11 @@ def main() -> None:
     parser.add_argument("--skip-rebuild", action="store_true")
     parser.add_argument("--skip-train", action="store_true")
     args = parser.parse_args()
+
+    try:
+        _validate_run(args.output_dir.resolve(), args.train_cutoff, args.eval_start, args.eval_end, args.skip_train)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     parks_filter = (
         {p.strip().upper() for p in args.parks.split(",") if p.strip()}
