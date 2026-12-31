@@ -6,7 +6,8 @@ Reads <PARK>.json for the 12 parks from --source (default
 24 copies in a hazeydata.ai checkout (theme-park-crowd-report/year-view-data/
 and the legacy root year-view-data/).
 
-Every run first fetches origin and synchronizes the dedicated site clone.
+Every run first checks the source files, then fetches origin and synchronizes
+the dedicated site clone.
 Default is a dry run: it prints what would be committed and writes no publish data.
 --commit writes the 24 files on the local branch year-view-publish of --site,
 on top of origin/master, and commits only when something changed. It never
@@ -40,8 +41,15 @@ class Refused(Exception):
     pass
 
 
+CREDENTIAL_HELPER = Path(__file__).resolve().parent / "tpcr-year-view-credential"
+
+
 def git(site, *args, check=True):
-    r = subprocess.run(["git", "-C", str(site), *args], capture_output=True, text=True)
+    credentials = ["-c", "credential.helper=", "-c", f"credential.helper={CREDENTIAL_HELPER}"]
+    r = subprocess.run(
+        ["git", "-C", str(site), *credentials, *args],
+        capture_output=True, text=True, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    )
     if check and r.returncode != 0:
         raise Refused(f"git {' '.join(args)} failed: {r.stderr.strip()}")
     return r
