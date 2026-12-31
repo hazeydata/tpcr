@@ -28,3 +28,8 @@ STEP_ORDER = [
     "s12_validate",
     "s14_content",
 ]
+
+# Steps that run only when named with --step; the daily run never calls them.
+OPTIONAL_STEPS = [
+    "s09c_distributions",
+]
