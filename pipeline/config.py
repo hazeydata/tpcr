@@ -33,6 +33,7 @@ class PipelineConfig:
     shadow: bool = False
     shadow_output_base: Path = field(default=None)
     prod_output_base: Path = field(default=None)  # Preserved for shadow reads
+    write_base: Path = field(default=None)
 
     # === Sync ===
     s01_sync_timeout_s: int = field(default_factory=lambda: int(os.environ.get("S01_SYNC_TIMEOUT_S", "1800")))
@@ -146,7 +147,8 @@ class PipelineConfig:
         self.forecast_dir = self.forecast_dir or base / "curves" / "forecast_parquet"
 
         # Write paths use shadow in shadow mode
-        write_base = shadow_base if self.shadow else base
+        write_base = self.write_base or (shadow_base if self.shadow else base)
+        self.write_base = write_base
         self.wti_dir = self.wti_dir or write_base / "wti"
         self.accuracy_dir = self.accuracy_dir or write_base / "accuracy"
         self.logs_dir = self.logs_dir or write_base / "logs"
