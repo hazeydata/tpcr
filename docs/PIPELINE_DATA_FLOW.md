@@ -126,7 +126,8 @@ The master orchestrator is **`scripts/run_daily_pipeline.sh`**. Here's the full 
  Step 5:  Matched Pairs + Training  → Pair ACTUAL with POSTED, train per-entity XGBoost models  ⚡ RETHINK: see architectural note below
  Step 6:  Forecast Generation  → Generate 2-year predictions at 5-minute resolution
  Step 7:  WTI Calculation      → Compute Wait Time Index per park per day
- Step 8:  Post-Pipeline        → Landing chart, year-view export, deploy to hazeydata.ai, validation, API restart
+ Step 7b: Year-View Export     → Write local year-view JSON (s09b_year_view)
+ Step 8:  Post-Pipeline        → Landing chart, deploy to hazeydata.ai, validation, API restart
 ```
 
 ---
@@ -694,11 +695,15 @@ Generates a 7-day MK forecast chart image for the hazeydata.ai landing page. Use
 
 ### Year-View Data Export
 **Script:** `scripts/export_year_view_data.py`  
-Exports per-park JSON files for the hazeydata.ai interactive heatmap:
-- Reads WTI parquet
-- Enriches with headliner ride peak waits from forecast curves (top 3 rides per park)
-- Outputs to `/home/wilma/hazeydata.ai/year-view-data/<PARK_CODE>.json`
-- Commits and deploys to Cloudflare Pages
+Pipeline step `s09b_year_view` runs this export immediately after `s09_wti`.
+It exports per-park JSON files for the hazeydata.ai interactive heatmap:
+- Reads `<output-base>/wti/wti.parquet` for today and the following 380 days
+- Enriches with headliner ride peak waits from `curves/forecast_parquet/all_forecasts.parquet` and ride names from `dimension_tables/dimentity.csv` (top 3 rides per park)
+- Outputs to `<output-base>/year-view-data/<PARK_CODE>.json`; shadow mode writes to the shadow directory
+- If any park is missing or invalid, logs an error, retains the previous files, and lets the remaining pipeline steps continue
+- Does not publish. To publish, copy the park JSON files to `theme-park-crowd-report/year-view-data/` in hazeydata.ai through a reviewed site PR
+
+Manual run: `python scripts/export_year_view_data.py --output-base <output-base>` or `python pipeline/pipeline.py --output-base <output-base> --step s09b_year_view`.
 
 ### Park WTI Distributions
 **Script:** `scripts/compute_park_wti_distributions.py`  
@@ -871,7 +876,7 @@ Each pipeline run records which steps actually executed, enabling cascade logic 
 | `scripts/pipeline_state.py` | Skip-if-unchanged logic |
 | `scripts/update_pipeline_status.py` | Dashboard status updates |
 | `scripts/generate_landing_chart.py` | Landing page chart |
-| `scripts/export_year_view_data.py` | Year-view JSON export |
+| `scripts/export_year_view_data.py` | Daily local year-view JSON export (`s09b_year_view`) |
 | `scripts/compute_park_wti_distributions.py` | Per-park WTI percentiles |
 | `src/validate_pipeline_output.py` | Post-run validation |
 

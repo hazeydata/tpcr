@@ -22,6 +22,7 @@ STEP_ORDER = [
     "s07_training",
     "s08_forecast",
     "s09_wti",
+    "s09b_year_view",
     "s10_accuracy",
     "s11_deploy",
     "s12_validate",

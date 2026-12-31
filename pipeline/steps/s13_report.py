@@ -57,6 +57,7 @@ STEP_DISPLAY_NAMES = {
     "s07_training": "Training",
     "s08_forecast": "Forecast",
     "s09_wti": "WTI",
+    "s09b_year_view": "Year view",
     "s10_accuracy": "Accuracy",
     "s11_deploy": "Deploy",
     "s12_validate": "Validate",
