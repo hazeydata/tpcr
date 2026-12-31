@@ -1,0 +1,31 @@
+{
+  "type": "observed",
+  "status": "ready",
+  "held_reasons": [],
+  "target_date": "2026-12-24",
+  "generated_at": "2026-12-25T06:15:59.978286",
+  "generated_by": "s14_content v1.1",
+  "property": "WDW",
+  "parks": [
+    {
+      "park_code": "MK",
+      "park_name": "Magic Kingdom",
+      "wti": 15.0
+    },
+    {
+      "park_code": "EP",
+      "park_name": "EPCOT",
+      "wti": 17.6
+    },
+    {
+      "park_code": "HS",
+      "park_name": "Hollywood Studios",
+      "wti": 16.2
+    },
+    {
+      "park_code": "AK",
+      "park_name": "Animal Kingdom",
+      "wti": 10.0
+    }
+  ]
+}

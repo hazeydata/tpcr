@@ -133,7 +133,8 @@ class ObservedMain(Harness):
         rc, _, disc, _, _ = self.run_main(wot, FAIL())
         self.assertEqual(rc, 1)
         self.assertNotIn(D, self.read()["observed"])
-        self.assertTrue(any(":x:" in m for m in disc))
+        alerts = (self.dir / "tweet_alerts.log").read_text()  # TPCR-JAN-03: skip alerts go to the local alert file
+        self.assertIn("Twitter API error, tweet failed", alerts)
 
 
 class PredictedMain(Harness):

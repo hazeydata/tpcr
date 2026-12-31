@@ -67,10 +67,9 @@ missing font in its default serif, so the cards never rely on installed fonts:
 - Font gate: before the first screenshot, `build_day.sh` renders `fonts.py probe-html` with the same Chrome and flags
   and reads it with `fonts.py check-png`. Unless both families really rendered it exits 3 with
   `font_unresolved: <families> (requested font did not load in Chrome; refusing to build a card in a fallback font)`
-  and builds no PNG or MP4. The tweet jobs then post nothing and send their existing staying-silent Discord alert,
-  which carries that line (`tweet_v2.build` passes the last 800 chars of stderr): the predicted job
-  (`wti_predicted_tweet.py`) sends "card not built, staying silent (<error>)", the observed job
-  (`wti_observed_tweet.py`) sends "staying silent (<error>)".
+  and builds no PNG or MP4. Since TPCR-JAN-03 the tweet jobs then post the same text without the card when the
+  card's meta file was written, and alert to the local alert file (see TPCR-JAN-03 below). If no text can be built,
+  the run is a skip and alerts.
 - Updating a font: replace the file in `fonts/`, then update its sha256 (and weight range if it changed) in `fonts.py`
   `FONTS` and in `fonts/README.md`.
 
@@ -145,7 +144,7 @@ A parallel transition. The window lives only in `config/tweet_format.json` (read
   tag store or `tweet_state.json` already records a new-format predicted original. So a broken config never posts a new
   original before Oct 29 16:00 ET. **Worst case:** if the config is already broken at Oct 29 16:00, that first new original
   and every later 4 PM original are skipped (a skip records nothing, so it never recovers by itself); skips continue until
-  the config is fixed, and fixing the config resumes the next 4 PM run. Each skip sends one Discord #wti-pipeline alert naming
+  the config is fixed, and fixing the config resumes the next 4 PM run. Each skip sends one alert to the local alert file naming
   the config path and that the forecast original was skipped (stderr only if `DISCORD_BOT_TOKEN` is unset). If the alert itself
   fails (timeout, connection error, HTTP non-2xx such as a Discord 500 or 403, any exception), the failure is logged to stderr
   (exception type only, e.g. `HTTPError`; never the token or response body) and the run still prints `skipped_bad_config`
@@ -162,18 +161,20 @@ A parallel transition. The window lives only in `config/tweet_format.json` (read
 ## Posting
 1. Guard (`tweet_guard.enforce(tweet_guard.preflight)`, see Scheduling) runs first on every live run; blocked = exit 3, nothing built or posted.
 2. Validate `data/closures.csv` (or `--closures` / `TPCR_CLOSURES`). Missing file, wrong header, unknown park, bad date or a
-   non-https `source_url` = exit 1 plus a Discord alert, before anything is built or posted.
+   non-https `source_url` = exit 1 plus an alert to the local alert file, before anything is built or posted.
 3. No ready content = `skipped_no_data`: exit 0, nothing posted. Streak kept in `no_data_streak.json` next to `tweet_state.json`
-   (per kind, consecutive reference days); one Discord alert when it reaches 2 days in a row. A day with fresh content clears it.
-   AC 5b (R5): a `skipped_stale` day neither counts toward the streak nor resets it, so skip, stale, skip alerts on the second skip.
+   (per kind, consecutive reference days). TPCR-JAN-03: every `skipped_no_data` run alerts to the local alert file, including the first.
+   A day with fresh content clears the streak.
    Dry runs log it but write no streak state. Crashes and API errors (upload, alt text, tweet) still exit 1.
 4. Freshness (AC 16): the forecast posts only if the content's `generated_at` is within 36h of the run (final, R5 closed OQ-6) and its
    ET date is on or after D - 1; missing or unparseable `generated_at` counts as stale. A naive `generated_at` (what s14_content
    writes, e.g. `2026-11-01T06:17:51.720703`) is read as Mini-local America/Toronto; aware values keep their offset (rev7h).
    The reply posts only if the last `park_date` of `wti.parquet`'s observed rows (`source = 'historical'`, `wti` non-null)
-   equals D, i.e. D's observed rows exist. Forecast rows (`source = 'forecast'`, which run years ahead) are ignored (rev7h). Otherwise `skipped_stale`: exit 0, one Discord alert, nothing built or posted.
+   equals D, i.e. D's observed rows exist. Forecast rows (`source = 'forecast'`, which run years ahead) are ignored (rev7h). Otherwise `skipped_stale`: exit 0, one alert to the local alert file, nothing built or posted.
 5. Unreadable `--park-hours` file (AC 2a): every park `unknown` (silent, never Closed) and one `park_hours_unreadable` alert per run.
-6. Build the card. No card (missing data, partial observed, bad content) = silent (Fred, Oct 26: "Stay silent on missing-data days"). No text-only fallback.
+6. Build the card. TPCR-JAN-03 replaces the Oct 26 "stay silent" rule for card failures: if the card fails but its
+   meta file exists, the same text is posted without the card (observed: as a reply, only when the forecast tweet to
+   reply to exists). If no text can be built, or the observed reply has no forecast tweet, the run is a skip and alerts.
 7. Upload the MP4 (v1.1 chunked INIT/APPEND/FINALIZE), then set alt text with `POST /1.1/media/metadata/create.json`
    `{media_id, alt_text:{text}}`. Alt text failure = no tweet (fail closed).
 8. Post (v2 tweets), save `predicted[D]` / `observed[D]` in `tweet_state.json`. A second run for the same D posts nothing (#468).
@@ -234,7 +235,7 @@ Lower WTI = shorter waits.
 ```
 Each park line has a tier by |observed − forecast| (gap rounded to 0.1): ✅ if <= A; ⬇️ quieter / ⬆️ busier if A < miss <= B;
 ⏬ / ⏫ if > B. A and B are `reply_tier_a` / `reply_tier_b` in `config/tweet_format.json`, set by Fred on Oct 28 2026 to A = 3.0, B = 6.0; while unset or invalid
-(need 0 < A < B) a new-format reply run logs `skipped_bad_config`, sends one Discord alert, posts nothing and exits 0 (old-format
+(need 0 < A < B) a new-format reply run logs `skipped_bad_config`, sends one alert to the local alert file, posts nothing and exits 0 (old-format
 replies are unaffected). The example above uses A = 2, B = 5 (with the shipped A = 3, B = 6, Animal Kingdom's 6.7 miss is still ⏬). Line 2 counts the open parks within A (`One park` / `Two parks` /
 `Three parks close to forecast.`, `No park close to forecast.`, `All four` or `All open parks close to forecast.`) and names the
 largest miss. The card headline's on-target rule (`cards.ON_TARGET`) is the same A, read from `reply_tier_a` (Fred, Oct 28 2026 2:57 PM ET), so text and card always agree; with `reply_tier_a` unset or invalid a reply card refuses to build (forecast cards are unaffected).
@@ -304,3 +305,23 @@ prints JSON `{flag, invite_url, reason, text, in_reply_to, calls}`; `calls[0].re
   (`tests/fixtures/tweet_v2_samples/`) and compares: replies (Option A layout) keep each sample's kicker, headline after Fred's Oct 28 on-target ruling, observed, forecast and gap per park, and alt-text values; forecasts identical after Fred's three Oct 26 edits.
 - `test_tweet_v2_fonts`: bundle hashes, TTF family names and OFL texts; a tampered bundle refuses; the card's data URIs are the bundled bytes; with Playwright Chromium and a fonts.conf that hides installed copies, the cards resolve to the bundled fonts (CDP `CSS.getPlatformFontsForNode`) and fall back without them (negative control), and the probe passes / flags both families; `build_day.sh` with a stub Chrome fails closed on a red probe (no PNG). Chromium tests skip without playwright.
 - The three older suites run with the window moved to the past (`setUpModule`), so they test the new-format path.
+
+
+## TPCR-JAN-03: text-only fallback and skip alerts
+
+- Card failure: `cards.py` writes `R-<D>.meta.json` before it draws the reply card, so a refusal inside the draw
+  (for example `gap -20.7 exceeds the fixed ±20 scale`) still leaves the reply facts. The ±20 card rule is unchanged.
+- If the build fails or produces no MP4, and that meta file exists, the job builds the text with the same
+  `tweet_copy` functions as a normal post and posts it with no media. The observed job replies to the same forecast
+  tweet. State is saved as for a normal post, so a rerun does not post twice and the next reply can find the id.
+  The log line is `TEXT_ONLY kind=<kind> ref=<D>: ...`. A text-only post also writes an alert saying the card failed.
+- If the meta is missing, the text does not fit, or the observed reply has no forecast tweet, nothing is posted and
+  the skip alerts. A failed MP4 upload still posts nothing (alt text stays required) and alerts.
+- Alert channel: the local file `tweet_alerts.log`, next to `tweet_state.json`
+  (`~/hazeydata/reports/wti_daily/tweet_alerts.log` on the Mini), or `TPCR_TWEET_ALERT_FILE` if set. Each alert is
+  also printed as `ALERT: ...`. Discord is not used for skip alerts: the Mini predicted log shows
+  `ERROR: Discord alert failed (HTTPError)` on runs since at least Dec 21, 2026. Alerts never post to X.
+- Dry run (`--dry-run`): alerts are printed as `DRY RUN alert (not sent): ...` and no alert file is written.
+  The manifest adds `text_only`.
+- Every skip alerts: `skipped_no_data`, `skipped_stale`, `skipped_bad_config`, `skipped_all_closed`, a card failure
+  with no text, no forecast tweet to reply to, a failed upload, and a failed tweet.

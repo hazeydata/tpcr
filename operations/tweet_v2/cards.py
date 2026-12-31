@@ -333,6 +333,6 @@ if __name__ == "__main__":
     if a.forecast_only: sys.exit(0)
     if all(ob[p] is None for p in P if p not in cl): print(f"REPLY {D}: no observed yet, skipped"); sys.exit(0)
     if any(ob[p] is None for p in P if p not in cl): die(f"{D}: observed missing for {[p for p in P if ob[p] is None and p not in cl]} (partial)")
+    json.dump(reply_meta(D, fc, ob, status, reply_headline(fc, ob, status)), open(f"{a.out}/R-{D}.meta.json", "w"), indent=1)
     t, h, al = reply_html(D, fc, ob, status)
-    json.dump(reply_meta(D, fc, ob, status, t), open(f"{a.out}/R-{D}.meta.json", "w"), indent=1)
     open(f"{a.out}/R-{D}.html", "w").write(h); open(f"{a.out}/R-{D}.alt.txt", "w").write(check_alt(al) + "\n"); print(f"REPLY {D}: {t}")

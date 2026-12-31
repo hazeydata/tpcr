@@ -271,10 +271,8 @@ def record_no_data(kind, reference_date, state_file, alert, dry=False):
         streak = cur.get("streak", 1) + 1
     else:
         streak = 1
-    alerted = cur.get("alerted", False) if last == reference_date or streak > 1 else False
-    if streak >= NO_DATA_ALERT_AFTER and not alerted:
-        alert(f":warning: **WTI {kind} tweet** \u2014 skipped_no_data {streak} days in a row (latest ref={reference_date})")
-        alerted = True
+    alerted = True
+    alert(f"WTI {kind} tweet skipped_no_data ref={reference_date}: no ready content ({streak} day(s) in a row); nothing posted")
     if not dry:
         st[kind] = {"last_skipped": reference_date, "streak": streak, "alerted": alerted}
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -400,3 +398,43 @@ def check_park_hours(kind, reference_date, path, alert):
         print(msg, file=sys.stderr)
         alert(f":warning: **WTI {kind} tweet** \u2014 {msg}"[:1900])
         return False
+
+
+def alert_file(state_file):
+    """TPCR-JAN-03: local skip-alert log. Discord delivery fails (HTTPError on the Mini since Dec 21), so skip
+    alerts go to this file, next to tweet_state.json unless TPCR_TWEET_ALERT_FILE overrides it."""
+    return Path(os.environ.get("TPCR_TWEET_ALERT_FILE") or Path(state_file).parent / "tweet_alerts.log")
+
+
+def raise_alert(message, dry, state_file):
+    """Print the alert; outside dry runs also append it to the local alert file. Never raises, never posts."""
+    line = " ".join(str(message).split())
+    print(("DRY RUN alert (not sent): " if dry else "ALERT: ") + line)
+    if dry:
+        return
+    try:
+        p = alert_file(state_file)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        from datetime import datetime
+        with p.open("a") as f:
+            f.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} {line}\n")
+    except OSError as e:
+        print(f"ERROR: alert file write failed ({type(e).__name__}); alert printed only", file=sys.stderr)
+
+
+def text_only_fallback(kind, work, D):
+    """TPCR-JAN-03: tweet text from the card's meta file when the card itself could not be built.
+    Same text as a normal post (tweet_copy). None when the meta is missing or the text does not fit."""
+    k = "F" if kind == "predicted" else "R"
+    meta = Path(work) / f"{k}-{D}.meta.json"
+    if not meta.exists():
+        return None
+    try:
+        m = json.loads(meta.read_text())
+        sys.path.insert(0, str(BUILD_DAY.parent))
+        import tweet_copy
+        import tweet_format
+        return tweet_copy.forecast_text(m) if k == "F" else tweet_copy.reply_text(m, tweet_format.REPLY_TIERS)
+    except Exception as e:  # noqa: BLE001 - unreadable meta means no text; the caller alerts the skip
+        print(f"WARNING: text-only fallback unavailable ({type(e).__name__}: {e})", file=sys.stderr)
+        return None
