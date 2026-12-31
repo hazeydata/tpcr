@@ -171,7 +171,9 @@ class PredictedMain(Harness):
         rc, _, disc, _, _ = self.run_main(wpt, FAIL())
         self.assertEqual(rc, 1)
         self.assertNotIn(D, self.read().get("predicted", {}))
-        self.assertTrue(any(":x:" in m for m in disc))
+        alerts = (self.dir / "tweet_alerts.log").read_text()
+        self.assertIn("Twitter API error, tweet failed", alerts)
+        self.assertEqual(disc, [])
 
 
 class Parser(unittest.TestCase):

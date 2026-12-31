@@ -254,7 +254,7 @@ def no_data_state_path(state_file):
 
 def record_no_data(kind, reference_date, state_file, alert, dry=False):
     """AC 5a: log skipped_no_data and keep a per-kind streak of consecutive reference days.
-    Calls alert(msg) exactly once, when the streak reaches NO_DATA_ALERT_AFTER. Dry runs write no state.
+    Calls alert(msg) once per occurrence, including the first. Dry runs write no state.
     Returns the streak length. The caller then exits 0."""
     print(f"skipped_no_data kind={kind} ref={reference_date}: no ready content; nothing posted")
     p = no_data_state_path(state_file)
@@ -438,3 +438,23 @@ def text_only_fallback(kind, work, D):
     except Exception as e:  # noqa: BLE001 - unreadable meta means no text; the caller alerts the skip
         print(f"WARNING: text-only fallback unavailable ({type(e).__name__}: {e})", file=sys.stderr)
         return None
+
+
+def alert_crashes(kind):
+    """Alert through raise_alert when a job stops on an unexpected exception, then re-raise it."""
+    import functools
+
+    def decorate(fn):
+        @functools.wraps(fn)
+        def wrapped(argv=None):
+            try:
+                return fn(argv)
+            except Exception as exc:
+                args = parse_args(kind, argv)
+                state = Path(args.state_file) if args.state_file else fn.__globals__["STATE_FILE"]
+                ref = args.date or default_reference_date(kind)
+                raise_alert(f"WTI {kind} tweet stopped by an error ref={ref}: {type(exc).__name__}; "
+                            "check the log and tweet state before rerunning", dry_run_requested(args), state)
+                raise
+        return wrapped
+    return decorate

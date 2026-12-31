@@ -519,7 +519,7 @@ class LivePosting(Base):
     def test_data_rerun_clears_streak_so_next_skip_does_not_alert(self):
         """A05/A06: skip D, rerun D with data, skip D+1 -> streak restarts at 1, no 2-day alert (both scripts)."""
         for kind, alerts in self.run_sequence([(0, "skip"), (0, "ok"), (1, "skip")]).items():
-            self.assertEqual(len(alerts), 2, kind)  # TPCR-JAN-03: every skip alerts
+            self.assertEqual(len(alerts), 2, kind)  # TPCR-JAN-03: both occurrences alert
 
     def test_same_day_skip_rerun_does_not_double_count(self):
         """A04: two no-data runs for the same day keep streak 1; TPCR-JAN-03: each skipped run alerts."""

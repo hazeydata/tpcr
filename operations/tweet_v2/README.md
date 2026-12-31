@@ -144,13 +144,12 @@ A parallel transition. The window lives only in `config/tweet_format.json` (read
   tag store or `tweet_state.json` already records a new-format predicted original. So a broken config never posts a new
   original before Oct 29 16:00 ET. **Worst case:** if the config is already broken at Oct 29 16:00, that first new original
   and every later 4 PM original are skipped (a skip records nothing, so it never recovers by itself); skips continue until
-  the config is fixed, and fixing the config resumes the next 4 PM run. Each skip sends one alert to the local alert file naming
-  the config path and that the forecast original was skipped (stderr only if `DISCORD_BOT_TOKEN` is unset). If the alert itself
-  fails (timeout, connection error, HTTP non-2xx such as a Discord 500 or 403, any exception), the failure is logged to stderr
-  (exception type only, e.g. `HTTPError`; never the token or response body) and the run still prints `skipped_bad_config`
-  and exits 0. `post_discord` in `wti_predicted_tweet.py` raises on any non-2xx; every other predicted-script alert goes
-  through `safe_alert`, which logs `ERROR: Discord alert failed (<type>); run outcome unchanged` and never changes the
-  run's exit code or stops a post. Once a new
+  the config is fixed, and fixing the config resumes the next 4 PM run. Each skip calls `tweet_v2.raise_alert`, which prints one alert naming
+  the config path and that the forecast original was skipped, and appends it to the local alert file without needing
+  `DISCORD_BOT_TOKEN`. If the file cannot be written, stderr gets `ERROR: alert file write failed (<type>)` and the run
+  still prints `skipped_bad_config` and exits 0. `post_discord` in `wti_predicted_tweet.py` raises on any non-2xx.
+  Only the forecast success notice and the warning for a normal forecast post accepted without an id still use
+  `safe_alert` to send to Discord; `safe_alert` logs `ERROR: Discord alert failed (<type>); run outcome unchanged`. Once a new
   original is recorded, a later broken config does not stop the forecast.
 - **Old reply:** `operations/scripts/tweet_v1_legacy.py`: the pre-v2 Remotion `DailyWTIAll` video rendered on the data host
   (`TPCR_SSH_HOST`, `TPCR_REMOTION_DIR`; no defaults) and the pre-v2 reply text, now with alt text (each park's WTI and crowd label; the opening line mentions labels only for parks that have one). A dry run renders nothing and
@@ -299,7 +298,7 @@ prints JSON `{flag, invite_url, reason, text, in_reply_to, calls}`; `calls[0].re
 ## Tests
 `python3 -m unittest -v tests.test_tweet_v2 tests.test_tweet_guard tests.test_scorecard tests.test_tweet_format tests.test_tweet_v2_samples tests.test_tweet_v2_observed_option_a tests.test_tweet_v2_fonts tests.test_tweet_discord_cta`
 (stubs `requests_oauthlib`; no network; use a python with pandas + pyarrow or the sample tests skip).
-- `test_tweet_format`: the transition window, boundaries (incl. an original posted exactly at 16:00:00), tagged/untagged originals, naive clock, corrupt store, missing/corrupt config, custom `store_name`, a lookup failure inside and after the window, bad config skipping the 4 PM original (Discord alert, alert failure incl. HTTP 500/4xx logged with exit 0, stderr-only without a token, state-only unblock, observed/reply tags don't unblock, fixed config resumes the next run), old-video alt text with missing labels, old/new reply through the scripts, `post_discord` raising on non-2xx without leaking the token or body, and `safe_alert` keeping the post and state when the success or park-hours alert fails.
+- `test_tweet_format`: the transition window, boundaries (incl. an original posted exactly at 16:00:00), tagged/untagged originals, naive clock, corrupt store, missing/corrupt config, custom `store_name`, a lookup failure inside and after the window, bad config skipping the 4 PM original (local alert, alert-file write failure logged with exit 0, no token needed, state-only unblock, observed/reply tags don't unblock, fixed config resumes the next run), old-video alt text with missing labels, old/new reply through the scripts, `post_discord` raising on non-2xx without leaking the token or body, and alerts whose delivery fails leaving the post, skip and exit code unchanged.
 - `test_tweet_discord_cta`: OBSERVED/FORECAST text byte-identical to origin/main (flag off and on); both gates, placeholder kinds, window edges (Toronto), config validation; `wti_observed_tweet.main` end to end with mocks: exactly one reply threaded under the OBSERVED id, no reply on skip or OBSERVED failure, reply failures isolated (OBSERVED posted once, exit status unchanged), dry-run manifest, and the demo script.
 - `test_tweet_v2_samples`: dry-renders every tpcr-meta#12 sample (forecast Sep 2-6, reply C Sep 2-6) from the same real data
   (`tests/fixtures/tweet_v2_samples/`) and compares: replies (Option A layout) keep each sample's kicker, headline after Fred's Oct 28 on-target ruling, observed, forecast and gap per park, and alt-text values; forecasts identical after Fred's three Oct 26 edits.
@@ -317,11 +316,26 @@ prints JSON `{flag, invite_url, reason, text, in_reply_to, calls}`; `calls[0].re
   The log line is `TEXT_ONLY kind=<kind> ref=<D>: ...`. A text-only post also writes an alert saying the card failed.
 - If the meta is missing, the text does not fit, or the observed reply has no forecast tweet, nothing is posted and
   the skip alerts. A failed MP4 upload still posts nothing (alt text stays required) and alerts.
-- Alert channel: the local file `tweet_alerts.log`, next to `tweet_state.json`
-  (`~/hazeydata/reports/wti_daily/tweet_alerts.log` on the Mini), or `TPCR_TWEET_ALERT_FILE` if set. Each alert is
-  also printed as `ALERT: ...`. Discord is not used for skip alerts: the Mini predicted log shows
-  `ERROR: Discord alert failed (HTTPError)` on runs since at least Dec 21, 2026. Alerts never post to X.
-- Dry run (`--dry-run`): alerts are printed as `DRY RUN alert (not sent): ...` and no alert file is written.
+- Alert channel: both jobs send skipped and failed posts through one function, `tweet_v2.raise_alert`. It prints `ALERT: ...` and
+  appends one line to the local file `tweet_alerts.log`, next to `tweet_state.json`
+  (`~/hazeydata/reports/wti_daily/tweet_alerts.log` on the Mini), or to `TPCR_TWEET_ALERT_FILE` if set. If writing the
+  file fails, the printed alert remains and stderr records the write error. These alerts do not go to Discord: the Mini
+  predicted log shows `ERROR: Discord alert failed (HTTPError)` on runs since at least Dec 21, 2026. Alerts never post to X.
+- Dry run (`--dry-run` or `TPCR_TWEET_DRY_RUN=1`): alerts are printed as `DRY RUN alert (not sent): ...` and no alert file is written.
   The manifest adds `text_only`.
-- Every skip alerts: `skipped_no_data`, `skipped_stale`, `skipped_bad_config`, `skipped_all_closed`, a card failure
-  with no text, no forecast tweet to reply to, a failed upload, and a failed tweet.
+- The following outcomes call this function in each job where they apply: `skipped_no_data` (including the first day),
+  `skipped_stale`, `skipped_bad_config`, `skipped_all_closed`, a closure-file error, a card failure with no usable text,
+  no forecast tweet to reply to, a failed upload, and a failed tweet, including old-format observed replies.
+  Also covered: a run blocked by the tweet guard, missing X credentials, and the forecast job's `skipped_before_cutover`.
+  An unexpected exception escaping either job's `main()` records the exception type through the same function and is
+  re-raised; the alert says to check the log and tweet state before rerunning, because X may already have accepted a post.
+- Failed forecast post: if X rejects a normal forecast post (a non-2xx response), the forecast job writes
+  `WTI predicted tweet skipped ref=<D>: Twitter API error, tweet failed; nothing posted` to the local alert file,
+  saves no posted state, and exits 1. If X rejects a text-only fallback, a second local alert records that failure;
+  the fallback's first alert, written before calling X, says it is attempting a text-only post.
+- A rerun for a day already posted is a duplicate-prevention exit and does not alert. Invalid command-line arguments exit
+  through argparse before the job starts.
+- Discord remains only for notifications after X has accepted the original post: success notices, warnings when a normal
+  post was accepted without an id, and notices for the optional Discord CTA reply.
+- No reader of `tweet_alerts.log` exists yet, so writing this file does not notify a person.
+  Owner: chief; choosing a delivery channel needs Fred.

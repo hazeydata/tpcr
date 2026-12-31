@@ -550,7 +550,7 @@ class Scripts(Base):
 
 
 class AlertFailureLeavesOutcome(Base):
-    """Every safe_alert site in wti_predicted_tweet.main (:325 closures, :331 no_data, :336 stale, :339 park hours,
+    """Alert sites in wti_predicted_tweet.main (:325 closures, :331 no_data, :336 stale, :339 park hours,
     :384 silent, :389 upload failed, :394 tweet failed, :402 success): an alert that raises, network error or not,
     leaves the run outcome (exit code, saved state, no-data streak, X calls, skip markers) equal to a run whose
     alert succeeds. post_discord is mocked; no X or Discord traffic leaves the process."""
@@ -588,7 +588,7 @@ class AlertFailureLeavesOutcome(Base):
                 env_alert = {"TPCR_TWEET_ALERT_FILE": str(blocker / "tweet_alerts.log")}
             st.enter_context(mock.patch.dict("os.environ", env_alert))
             disc = st.enter_context(mock.patch.object(tweet_v2, "raise_alert", wraps=tweet_v2.raise_alert))
-            disc2 = st.enter_context(mock.patch.object(wpt, "post_discord", side_effect=effect if effect and not isinstance(effect, OSError) else None))
+            disc2 = st.enter_context(mock.patch.object(wpt, "post_discord", side_effect=effect))
             rc, out, err = Scripts.run_main_caught(self, wpt, ["--date", self.D2, "--content-dir", str(cdir),
                                                               "--history", "h", "--state-file", str(state), *extra])
         nd = tweet_v2.no_data_state_path(state)
@@ -609,7 +609,7 @@ class AlertFailureLeavesOutcome(Base):
             got, err = self.outcome(i, exc if discord_site else OSError("alert file"), **kw)
             self.assertEqual(got, base, f"alert raising {type(exc).__name__} changed the run outcome")
             if discord_site:
-                pass  # Discord success/failure alerts are unchanged; ENV has no bot token so post_discord is a no-op
+                self.assertIn(f"Discord alert failed ({type(exc).__name__})", err)
             else:
                 self.assertIn("alert file write failed", err)
         return base
@@ -645,7 +645,7 @@ class AlertFailureLeavesOutcome(Base):
         self.assertNotIn(self.D2, base["state"]["predicted"])
 
     def test_tweet_failed_alert_failure_keeps_exit_1(self):  # :394
-        base = self.check(discord_site=True, patches=(lambda: mock.patch.object(wpt, "upload_media", return_value="M1"),
+        base = self.check(patches=(lambda: mock.patch.object(wpt, "upload_media", return_value="M1"),
                                    lambda: mock.patch.object(wpt, "post_tweet", return_value=None)))
         self.assertEqual(base["rc"], ("exit", 1)); self.assertNotIn(self.D2, base["state"]["predicted"])
 

@@ -365,17 +365,17 @@ def reply_old_format(reference_date, content, reply_to, how, fmt_why, dry, args,
             return 0
         if not r["mp4"]:
             print("SILENT: old-format video render failed; nothing posted", file=sys.stderr)
-            post_discord(f":x: **WTI Observed Tweet** \u2014 ref={reference_date}: old-format video render failed, nothing posted")
+            tweet_v2.raise_alert(f":x: **WTI Observed Tweet** \u2014 ref={reference_date}: old-format video render failed, nothing posted", dry, state_file)
             sys.exit(1)
         media_id = upload_media(r["mp4"], r["alt"])
         if not media_id:
-            post_discord(f":x: **WTI Observed Tweet** \u2014 ref={reference_date}: video upload failed, nothing posted")
+            tweet_v2.raise_alert(f":x: **WTI Observed Tweet** \u2014 ref={reference_date}: video upload failed, nothing posted", dry, state_file)
             sys.exit(1)
         tweet_id = post_tweet(r["text"], reply_to=reply_to, media_id=media_id)
         if tweet_id is tweet_v2.ID_MISSING:
             return posted_without_id(reference_date, reply_to)
         if not tweet_id:
-            post_discord(":x: **WTI Observed Tweet** \u2014 Twitter API error, tweet failed")
+            tweet_v2.raise_alert(":x: **WTI Observed Tweet** \u2014 Twitter API error, tweet failed", dry, state_file)
             sys.exit(1)
         save_state(tweet_id, reference_date, reply_to)
         tweet_format.record(state_file, tweet_id, tweet_format.OLD, "observed", reference_date,
@@ -387,6 +387,7 @@ def reply_old_format(reference_date, content, reply_to, how, fmt_why, dry, args,
         tweet_v2.cleanup(tmp)
 
 
+@tweet_v2.alert_crashes("observed")
 def main(argv=None):
     global STATE_FILE
     args = tweet_v2.parse_args("observed", argv)
@@ -397,7 +398,13 @@ def main(argv=None):
         guard = guard_status()
     else:
         load_env()
-        enforce(preflight)
+        try:
+            enforce(preflight)
+        except SystemExit:
+            ref = args.date or tweet_v2.default_reference_date("observed")
+            sf = Path(args.state_file) if args.state_file else STATE_FILE
+            tweet_v2.raise_alert(f"WTI observed tweet skipped ref={ref}: tweet guard blocked the run; nothing posted", dry, sf)
+            raise
         guard = "enforced"
 
     reference_date = args.date or tweet_v2.default_reference_date("observed")
@@ -409,6 +416,7 @@ def main(argv=None):
                     "TWITTER_ACCESS_TOKEN", "TWITTER_ACCESS_TOKEN_SECRET"]:
             if not os.environ.get(key):
                 print(f"ERROR: {key} not set", file=sys.stderr)
+                tweet_v2.raise_alert(f"WTI observed tweet skipped ref={reference_date}: {key} not set; nothing posted", dry, state_file)
                 sys.exit(1)
 
     if not tweet_v2.check_closures("observed", reference_date, args.closures,
@@ -417,7 +425,7 @@ def main(argv=None):
 
     raw, content = load_content(reference_date, args.content_dir)
     if not content:
-        # Missing data is a skip, not a failure -> exit 0. TPCR-JAN-03: every skip alerts (local alert file).
+        # Missing data is a skip, not a failure -> exit 0. Alert on each occurrence (local alert file).
         tweet_v2.record_no_data("observed", reference_date, state_file,
                                 lambda m: tweet_v2.raise_alert(m, dry, state_file), dry)
         return 0
@@ -453,7 +461,7 @@ def main(argv=None):
                 f":warning: **WTI Observed Tweet** \u2014 ref={reference_date}: config {tweet_format.CONFIG} reply tiers "
                 "(reply_tier_a/reply_tier_b) unset or invalid; the new-format reply was skipped, nothing posted."[:1900])
         except Exception as exc:  # no secrets: exception type only
-            print(f"ERROR skipped_bad_config ref={reference_date}: Discord alert failed ({type(exc).__name__}); "
+            print(f"ERROR skipped_bad_config ref={reference_date}: local alert failed ({type(exc).__name__}); "
                   "run still skipped, exit 0", file=sys.stderr)
         return 0
 
@@ -517,7 +525,7 @@ def main(argv=None):
 
         def post_text_only(reason):
             print(f"TEXT_ONLY kind=observed ref={reference_date}: {reason}; posting text without the card")
-            alert(f"WTI observed tweet ref={reference_date}: {reason}; posted text-only reply"[:1900])
+            alert(f"WTI observed tweet ref={reference_date}: {reason}; attempting text-only reply"[:1900])
             tid = post_tweet(tweet_text, reply_to=reply_to)
             if tid is tweet_v2.ID_MISSING:
                 return posted_without_id(reference_date, reply_to)
@@ -532,7 +540,7 @@ def main(argv=None):
             return None
 
         # TPCR-JAN-03: a card that can't be built no longer silences the post when its text can be built.
-        # No forecast tweet to reply to, or no text at all, is still a skip, and every skip alerts.
+        # No forecast tweet to reply to, or no text at all, is still a skip; alert() records it.
         if not posting:
             why = build_error or f"no forecast tweet for {reference_date} ({how})"
             if not reply_to and text_only:
