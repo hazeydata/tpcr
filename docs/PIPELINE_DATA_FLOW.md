@@ -131,6 +131,8 @@ The master orchestrator is **`scripts/run_daily_pipeline.sh`**. Here's the full 
  Step 8:  Post-Pipeline        → Landing chart, deploy to hazeydata.ai, validation, API restart
 ```
 
+In the V4 orchestrator `pipeline/pipeline.py`, `s03_dimensions` rebuilds `dimension_tables/dimseason.csv` from `dimdategroupid.csv` (Dec 26 and Jan 2 to Jan 3 are `CHRISTMAS`, Dec 27 to Jan 1 are `CHRISTMAS_PEAK`) and appends any new labels to `state/encoding_mappings.json`. `s08_forecast` encodes calendar labels from `state/encoding_mappings.json` and raises `UnmappedLabelError` if a label is missing instead of falling back to code 0. `s06b_training_data` remains out of `STEP_ORDER`.
+
 ---
 
 <a name="step-0-s3-sync"></a>
