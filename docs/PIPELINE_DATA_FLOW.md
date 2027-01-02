@@ -1026,3 +1026,8 @@ accuracy analysis can overlay "change markers" on accuracy trend charts.
 - [PIPELINE_STATE.md](PIPELINE_STATE.md) — Skip-if-unchanged deep dive
 - [SCHEMAS.md](SCHEMAS.md) — Table schemas
 - [PREDICTIONS-API.md](PREDICTIONS-API.md) — REST API documentation
+
+
+## V4 Daily Pipeline (`mini-live` port, TPCR-AUDIT-FIX-01)
+
+`pipeline/steps/__init__.py` runs `s06b_training_data` after `s06_synthetic` and before `s07_training`. `s06b_training_data` rebuilds `dimension_tables/dimseason.csv` from `dimdategroupid.csv` (`CHRISTMAS_PEAK` Dec 27–Jan 1, `CHRISTMAS` Dec 26 and Jan 2–3 with Jan keyed to `year - 1`, Dec 1–22 `WINTER` keyed to `year + 1` so each Dec–Feb winter has its own `season_year`), appends any new labels to `state/encoding_mappings.json`, and rebuilds `matched_pairs/actuals_training_v2/` per park at bounded memory. `s07_training` records `training_data_end_date` in run metrics, and `s08_forecast` encodes calendar labels from `state/encoding_mappings.json` and raises `UnmappedLabelError` on unseen labels.
