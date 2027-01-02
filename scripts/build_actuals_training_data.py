@@ -42,7 +42,7 @@ if str(Path(__file__).parent.parent / "src") not in sys.path:
 
 from pipeline.config import PipelineConfig
 from pipeline.core.encodings import UnmappedLabelError, load_mappings
-from pipeline.core.park_codes import entity_to_park, park_code_sql
+from pipeline.core.park_codes import entity_to_park
 
 DEFAULT_OUTPUT_BASE = Path("/home/wilma/hazeydata/pipeline")
 
@@ -58,6 +58,7 @@ class TrainingInputs:
     dim_dir: Path
     encodings_path: Path
     oc_path: Path
+    season_path: Path | None = None
 
     @classmethod
     def under(cls, base: Path) -> "TrainingInputs":
@@ -81,6 +82,16 @@ def setup_logging():
 
 def _peak_rss_mb() -> float:
     return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
+
+
+def _assert_unique(con: duckdb.DuckDBPyConnection, table_name: str, key_sql: str) -> None:
+    total, distinct = con.execute(
+        f"SELECT COUNT(*), COUNT(DISTINCT ({key_sql})) FROM {table_name}"
+    ).fetchone()
+    if total != distinct:
+        raise TrainingBuildError(
+            f"Duplicate keys in {table_name} on ({key_sql}): {total} rows, {distinct} distinct"
+        )
 
 
 def _register_mapping_table(con: duckdb.DuckDBPyConnection, table_name: str, mapping: dict[str, int]) -> None:
@@ -131,7 +142,7 @@ def build_actuals_training_data(
         raise TrainingBuildError(f"Synthetic actuals not found: {synth_dir}")
 
     dategroupid_path = dim_dir / "dimdategroupid.csv"
-    season_path = dim_dir / "dimseason.csv"
+    season_path = inputs.season_path or dim_dir / "dimseason.csv"
     parkhours_path = dim_dir / "dimparkhours.csv"
     entity_path = dim_dir / "dimentity.csv"
 
@@ -163,6 +174,7 @@ def build_actuals_training_data(
     con = duckdb.connect()
     con.execute(f"SET memory_limit='{memory_limit}'")
     con.execute(f"SET threads={int(threads)}")
+    con.execute("SET preserve_insertion_order=false")
     con.execute(f"SET temp_directory='{duck_tmp.as_posix()}'")
 
     _register_mapping_table(con, "enc_dg", dg_mapping)
@@ -175,39 +187,20 @@ def build_actuals_training_data(
     season_path_str = season_path.as_posix()
     ph_path = parkhours_path.as_posix()
     entity_path_str = entity_path.as_posix()
+    has_parkhours = parkhours_path.exists()
 
     if use_operating_calendar:
         oc_str = oc_path.as_posix()
-        operating_filter = f"""
-        operating AS (
-            SELECT entity_code, CAST(park_date AS DATE) as park_date
-            FROM read_parquet('{oc_str}')
-            WHERE is_operating = TRUE
-        ),
-        """
-        actual_filter = "AND EXISTS (SELECT 1 FROM operating o WHERE o.entity_code = a.entity_code AND o.park_date = CAST(a.park_date AS DATE))"
-        synth_filter = "AND EXISTS (SELECT 1 FROM operating o WHERE o.entity_code = s.entity_code AND o.park_date = CAST(s.park_date AS DATE))"
+        op_join_synth = "INNER JOIN park_op o ON s.entity_code = o.entity_code AND CAST(s.park_date AS DATE) = o.park_date"
+        op_join_actual = "INNER JOIN park_op o ON a.entity_code = o.entity_code AND CAST(a.park_date AS DATE) = o.park_date"
     else:
-        operating_filter = ""
-        actual_filter = ""
-        synth_filter = ""
+        oc_str = ""
+        op_join_synth = ""
+        op_join_actual = ""
 
-    if parkhours_path.exists():
-        parkhours_cte = f"""
-        parkhours AS (
-            SELECT park, CAST(date AS DATE) as park_date,
-                   EXTRACT(HOUR FROM CAST(opening_time AS TIMESTAMP)) as open_hour,
-                   EXTRACT(MINUTE FROM CAST(opening_time AS TIMESTAMP)) as open_minute
-            FROM read_csv('{ph_path}', AUTO_DETECT=TRUE)
-            WHERE opening_time IS NOT NULL
-        ),
-        """
-        parkhours_join_synth = f"""
-        LEFT JOIN parkhours ph ON ({park_code_sql("s.entity_code")}) = UPPER(ph.park) AND CAST(s.park_date AS DATE) = ph.park_date
-        """
-        parkhours_join_actual = f"""
-        LEFT JOIN parkhours ph ON ({park_code_sql("a.entity_code")}) = UPPER(ph.park) AND CAST(a.park_date AS DATE) = ph.park_date
-        """
+    if has_parkhours:
+        parkhours_join_synth = "LEFT JOIN park_ph ph ON CAST(s.park_date AS DATE) = ph.park_date"
+        parkhours_join_actual = "LEFT JOIN park_ph ph ON CAST(a.park_date AS DATE) = ph.park_date"
         mins_since_open_synth = """
         CASE WHEN ph.open_hour IS NOT NULL THEN
             (EXTRACT(HOUR FROM CAST(s.observed_at AS TIMESTAMP)) - ph.open_hour) * 60 +
@@ -221,25 +214,51 @@ def build_actuals_training_data(
         ELSE NULL END
         """
     else:
-        parkhours_cte = ""
         parkhours_join_synth = ""
         parkhours_join_actual = ""
         mins_since_open_synth = "NULL"
         mins_since_open_actual = "NULL"
-
-    valid_entities = f"""
-    valid_entities AS (
-        SELECT code as entity_code
-        FROM read_csv('{entity_path_str}', AUTO_DETECT=TRUE)
-        WHERE fastpass_booth = FALSE
-    ),
-    """
 
     total_rows = 0
     total_synthetic = 0
     total_real = 0
     by_park: dict[str, dict] = {}
     try:
+        con.execute(f"""
+            CREATE OR REPLACE TEMP TABLE dim_dg AS
+            SELECT CAST(park_date AS DATE) AS park_date, date_group_id
+            FROM read_csv('{dg_path}', AUTO_DETECT=TRUE)
+            WHERE date_group_id IS NOT NULL
+        """)
+        _assert_unique(con, "dim_dg", "park_date")
+
+        con.execute(f"""
+            CREATE OR REPLACE TEMP TABLE dim_season AS
+            SELECT CAST(park_date AS DATE) AS park_date, season, season_year
+            FROM read_csv('{season_path_str}', AUTO_DETECT=TRUE)
+            WHERE season IS NOT NULL AND season_year IS NOT NULL
+        """)
+        _assert_unique(con, "dim_season", "park_date")
+
+        con.execute(f"""
+            CREATE OR REPLACE TEMP TABLE dim_entity AS
+            SELECT code AS entity_code
+            FROM read_csv('{entity_path_str}', AUTO_DETECT=TRUE)
+            WHERE fastpass_booth = FALSE
+        """)
+        _assert_unique(con, "dim_entity", "entity_code")
+
+        if has_parkhours:
+            con.execute(f"""
+                CREATE OR REPLACE TEMP TABLE dim_parkhours AS
+                SELECT UPPER(park) AS park, CAST(date AS DATE) AS park_date,
+                       EXTRACT(HOUR FROM CAST(opening_time AS TIMESTAMP)) AS open_hour,
+                       EXTRACT(MINUTE FROM CAST(opening_time AS TIMESTAMP)) AS open_minute
+                FROM read_csv('{ph_path}', AUTO_DETECT=TRUE)
+                WHERE opening_time IS NOT NULL
+            """)
+            _assert_unique(con, "dim_parkhours", "park, park_date")
+
         entities = sorted(
             r[0] for r in con.execute(
                 f"SELECT DISTINCT entity_code FROM read_parquet('{synth_pattern}') WHERE entity_code IS NOT NULL"
@@ -272,11 +291,25 @@ def build_actuals_training_data(
             if min_year > 0:
                 logger.info(f"  [{park_idx}/{len(parks)}] {park_code}: applying min_training_year={min_year} (real + synthetic)")
 
+            if use_operating_calendar:
+                con.execute(f"""
+                    CREATE OR REPLACE TEMP TABLE park_op AS
+                    SELECT DISTINCT entity_code, CAST(park_date AS DATE) AS park_date
+                    FROM read_parquet('{oc_str}')
+                    WHERE is_operating = TRUE
+                      AND entity_code IN ('{entity_list}')
+                """)
+
+            if has_parkhours:
+                con.execute(f"""
+                    CREATE OR REPLACE TEMP TABLE park_ph AS
+                    SELECT park_date, open_hour, open_minute
+                    FROM dim_parkhours
+                    WHERE park = '{park_code}'
+                """)
+
             base_cte = f"""
-            WITH {operating_filter}
-            {valid_entities}
-            {parkhours_cte}
-            synthetic AS (
+            WITH synthetic AS (
                 SELECT
                     s.entity_code,
                     CAST(s.park_date AS DATE) as park_date,
@@ -290,14 +323,13 @@ def build_actuals_training_data(
                     (EXTRACT(HOUR FROM CAST(s.observed_at AS TIMESTAMP)) - 6) * 60 + EXTRACT(MINUTE FROM CAST(s.observed_at AS TIMESTAMP)) as mins_since_6am,
                     {mins_since_open_synth} as mins_since_open
                 FROM read_parquet('{park_synth_src}') s
-                INNER JOIN valid_entities ve ON s.entity_code = ve.entity_code
-                LEFT JOIN read_csv('{dg_path}', AUTO_DETECT=TRUE) dg ON CAST(s.park_date AS DATE) = CAST(dg.park_date AS DATE)
-                LEFT JOIN read_csv('{season_path_str}', AUTO_DETECT=TRUE) se ON CAST(s.park_date AS DATE) = CAST(se.park_date AS DATE)
+                INNER JOIN dim_entity ve ON s.entity_code = ve.entity_code
+                {op_join_synth}
+                INNER JOIN dim_dg dg ON CAST(s.park_date AS DATE) = dg.park_date
+                INNER JOIN dim_season se ON CAST(s.park_date AS DATE) = se.park_date
                 {parkhours_join_synth}
-                WHERE dg.date_group_id IS NOT NULL AND se.season IS NOT NULL AND se.season_year IS NOT NULL
-                  AND s.synthetic_actual > 0
+                WHERE s.synthetic_actual > 0
                   {entity_filter}
-                  {synth_filter}
                   {year_filter_synth}
                   {cutoff_filter_synth}
             ),
@@ -315,17 +347,16 @@ def build_actuals_training_data(
                     (EXTRACT(HOUR FROM a.observed_at_ts) - 6) * 60 + EXTRACT(MINUTE FROM a.observed_at_ts) as mins_since_6am,
                     {mins_since_open_actual} as mins_since_open
                 FROM read_parquet('{parquet_str}/*.parquet') a
-                INNER JOIN valid_entities ve ON a.entity_code = ve.entity_code
-                LEFT JOIN read_csv('{dg_path}', AUTO_DETECT=TRUE) dg ON CAST(a.park_date AS DATE) = CAST(dg.park_date AS DATE)
-                LEFT JOIN read_csv('{season_path_str}', AUTO_DETECT=TRUE) se ON CAST(a.park_date AS DATE) = CAST(se.park_date AS DATE)
+                INNER JOIN dim_entity ve ON a.entity_code = ve.entity_code
+                {op_join_actual}
+                INNER JOIN dim_dg dg ON CAST(a.park_date AS DATE) = dg.park_date
+                INNER JOIN dim_season se ON CAST(a.park_date AS DATE) = se.park_date
                 {parkhours_join_actual}
                 WHERE a.wait_time_type = 'ACTUAL'
                   AND a.wait_time_minutes IS NOT NULL
                   AND a.wait_time_minutes > 0
-                  AND dg.date_group_id IS NOT NULL AND se.season IS NOT NULL AND se.season_year IS NOT NULL
                   {entity_filter_actual}
                   {year_filter_actual}
-                  {actual_filter}
                   {cutoff_filter_actual}
             ),
             combined AS (
@@ -442,11 +473,15 @@ def build_actuals_training_data(
     combined_path = output_dir / "actuals_training_v2.parquet"
     if write_combined:
         combined_tmp = output_dir / f".actuals_training_v2.parquet.tmp-{os.getpid()}"
+        combined_duck_tmp = output_dir / f".actuals_training_v2.ducktmp-{os.getpid()}"
+        combined_duck_tmp.mkdir(parents=True, exist_ok=True)
         pattern = (output_dir_parks / "*.parquet").as_posix()
         con2 = duckdb.connect()
         try:
             con2.execute(f"SET memory_limit='{memory_limit}'")
             con2.execute(f"SET threads={int(threads)}")
+            con2.execute("SET preserve_insertion_order=false")
+            con2.execute(f"SET temp_directory='{combined_duck_tmp.as_posix()}'")
             con2.execute(f"""
                 COPY (
                     SELECT * FROM read_parquet('{pattern}')
@@ -458,6 +493,7 @@ def build_actuals_training_data(
             raise
         finally:
             con2.close()
+            shutil.rmtree(combined_duck_tmp, ignore_errors=True)
         os.replace(combined_tmp, combined_path)
 
     elapsed = time.time() - start_time

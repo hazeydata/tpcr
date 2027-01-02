@@ -1,19 +1,9 @@
-"""Step 6b: rebuild actuals_training_v2 before s07 trains on it.
+"""Step 6b (REFRESH-ONLY ablation): rebuild actuals_training_v2 with OLD season rules.
 
-Wraps scripts/build_actuals_training_data.py. Inputs: synthetic actuals from s06
-(write base), fact tables, dimension tables and operating calendar (production
-reads; the operating calendar prefers this run's copy). Encoding mappings are
-refreshed first (append-only, pipeline.core.encodings), so new season_year
-labels such as AUTUMN_2026 are encoded instead of dropped.
-
-Output goes to matched_pairs/actuals_training_v2/{PARK}.parquet under the
-write base: the shadow dir in shadow mode, production otherwise. Files are
-renamed into place only after every park built; on any failure the step raises
-and the previous complete files stay, so s07 never sees a partial file.
-
-Receipt (logs/receipt_s06b_training_data_<date>.json and the step metrics):
-status ok, or degraded when a non-ignored park's max park_date is older than
-run_date - 2 (cfg.ignore_parks are reported but never degrade the receipt).
+Uses the existing dimseason.csv rules (no Christmas rule change) and extends
+state/encoding_mappings.json only for labels appearing on or before max_park_date
+(or run_date) so s06b can encode the rebuilt training rows without falling back to
+code 0 while leaving future unseen season_year labels (e.g. CHRISTMAS_2026) unmapped.
 """
 
 from __future__ import annotations
@@ -22,20 +12,40 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import pandas as pd
+
 from pipeline.config import PipelineConfig
 from pipeline.core import paths
-from pipeline.core.encodings import refresh_mappings_file, write_json_atomic
+from pipeline.core.encodings import extend_mappings, load_mappings, write_json_atomic
 from pipeline.core.logging import PipelineLogger
 
 _repo = Path(__file__).resolve().parents[2]
-for _p in (_repo / "scripts", _repo / "src"):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
+if str(_repo / "scripts") not in sys.path:
+    sys.path.insert(0, str(_repo / "scripts"))
 
 from build_actuals_training_data import TrainingInputs, build_actuals_training_data
 
 STEP = "s06b_training_data"
 MAX_STALENESS_DAYS = 2
+
+
+def _refresh_mappings_through_cutoff(source: Path, target: Path, dim_dir: Path, cutoff: date) -> dict:
+    existing = load_mappings(source)
+    dg = pd.read_csv(dim_dir / "dimdategroupid.csv")
+    se = pd.read_csv(dim_dir / "dimseason.csv")
+    cutoff_iso = cutoff.isoformat()
+    dg_sub = dg[dg["park_date"].astype(str) <= cutoff_iso]
+    se_sub = se[se["park_date"].astype(str) <= cutoff_iso]
+    extended, added = extend_mappings(
+        existing,
+        {
+            "date_group_id": dg_sub["date_group_id"].dropna().unique(),
+            "season": se_sub["season"].dropna().unique(),
+            "season_year": se_sub["season_year"].dropna().unique(),
+        },
+    )
+    write_json_atomic(target, extended)
+    return {"target": str(target), "n_added": sum(len(v) for v in added.values()), "added": added}
 
 
 def stale_parks(max_dates: dict[str, str | None], run_date: date) -> dict[str, str | None]:
@@ -56,13 +66,15 @@ def run(
 ) -> dict:
     run_date = run_date or date.today()
     started = datetime.now(timezone.utc).isoformat()
+    cutoff = max_park_date or run_date
 
-    mappings = refresh_mappings_file(
+    mappings = _refresh_mappings_through_cutoff(
         source=paths.encoding_mappings_path(cfg),
         target=paths.encoding_mappings_write_path(cfg),
         dim_dir=cfg.dimension_dir,
+        cutoff=cutoff,
     )
-    log.info(f"Encoding mappings: {mappings['n_added']} labels added -> {mappings['target']}")
+    log.info(f"Encoding mappings (cutoff <= {cutoff.isoformat()}): {mappings['n_added']} labels added -> {mappings['target']}")
 
     inputs = TrainingInputs(
         synth_dir=paths.synthetic_actuals_dir(cfg),
@@ -82,8 +94,6 @@ def run(
     )
 
     max_dates = {p: s["max_park_date"] for p, s in built["by_park"].items()}
-    # Ignored parks (water parks: cfg.ignore_parks) are not trained or forecast,
-    # so their freshness must not degrade the receipt; they are listed separately.
     ignored = {p: d for p, d in max_dates.items() if p in cfg.ignore_parks}
     stale = stale_parks({p: d for p, d in max_dates.items() if p not in cfg.ignore_parks}, run_date)
     receipt = {
@@ -95,6 +105,7 @@ def run(
         "rows_by_park": {p: s["rows"] for p, s in built["by_park"].items()},
         "real_rows_by_park": {p: s["real_rows"] for p, s in built["by_park"].items()},
         "max_park_date_by_park": max_dates,
+        "training_data_end_date": max((d for d in max_dates.values() if d), default=None),
         "stale_parks": stale,
         "ignored_parks_max_park_date": ignored,
         "seconds_by_park": {p: s["seconds"] for p, s in built["by_park"].items()},
