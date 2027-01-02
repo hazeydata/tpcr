@@ -210,7 +210,7 @@ The V4 orchestrator `pipeline/pipeline.py` runs `pipeline/steps/__init__.py` `ST
 3. **`src/get_events_from_s3.py`** → Events data (holidays, special events).
 4. **`src/get_metatable_from_s3.py`** → Metadata table.
 5. **`src/build_dimdategroupid.py`** → `dimdategroupid.csv` — Assigns every date a "date group ID" like `FEB_WEEK2_TUE` or `THANKSGIVING`. This groups similar days together for modeling (a Tuesday in February 2024 behaves similarly to a Tuesday in February 2025).
-6. **`src/build_dimseason.py`** → `dimseason.csv` — Assigns every date a season (`WINTER`, `SUMMER_PEAK`, `CHRISTMAS`, `THANKSGIVING`, etc.) and a season_year (`WINTER_2026`). `CHRISTMAS_PEAK` covers Dec 27 to Jan 1. The Christmas season around it covers Dec 26 and Jan 2 to Jan 3, so Dec 26 through Jan 3 is `CHRISTMAS` or `CHRISTMAS_PEAK`. January Christmas dates use the prior year in `season_year` (Jan 3, 2027 is `CHRISTMAS_2026`).
+6. **`src/build_dimseason.py`** → `dimseason.csv` — Assigns every date a season (`WINTER`, `SUMMER_PEAK`, `CHRISTMAS`, `THANKSGIVING`, etc.) and a season_year (`WINTER_2026`). `CHRISTMAS_PEAK; Dec 1–22 `WINTER` uses `WINTER_{year+1}` so each Dec–Feb winter has its own `season_year`` covers Dec 27 to Jan 1. The Christmas season around it covers Dec 26 and Jan 2 to Jan 3, so Dec 26 through Jan 3 is `CHRISTMAS` or `CHRISTMAS_PEAK`. January Christmas dates use the prior year in `season_year` (Jan 3, 2027 is `CHRISTMAS_2026`).
 
 - **Output location:** `{output_base}/dimension_tables/`
 
