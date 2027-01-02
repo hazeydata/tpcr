@@ -137,3 +137,115 @@ def test_s06b_rebuilds_the_season_dimension_with_the_christmas_season(tmp_path: 
     assert out.loc["2026-12-27", "season"] == "CHRISTMAS_PEAK"
     assert (target / "dimdategroupid.csv").exists()
     assert not (src / "dimseason.csv").exists()
+
+def _builder_fixture(tmp_path: Path, *, dup_season: bool = False, dup_parkhours: bool = False) -> Path:
+    base = tmp_path / "base"
+    dim = base / "dimension_tables"
+    synth = base / "synthetic_actuals"
+    fact = base / "fact_tables" / "parquet"
+    oc_dir = base / "operating_calendar"
+    state = base / "state"
+    for d in (dim, synth, fact, oc_dir, state):
+        d.mkdir(parents=True)
+
+    pd.DataFrame({
+        "park_date": ["2026-12-26", "2026-12-27"],
+        "date_group_id": ["DEC_WEEK4_SAT", "DEC_WEEK4_SUN"],
+    }).to_csv(dim / "dimdategroupid.csv", index=False)
+
+    season_rows = [
+        ("2026-12-26", "CHRISTMAS", "CHRISTMAS_2026"),
+        ("2026-12-27", "CHRISTMAS_PEAK", "CHRISTMAS_PEAK_2026"),
+    ]
+    if dup_season:
+        season_rows.append(("2026-12-26", "CHRISTMAS", "CHRISTMAS_2026"))
+    pd.DataFrame(season_rows, columns=["park_date", "season", "season_year"]).to_csv(
+        dim / "dimseason.csv", index=False
+    )
+
+    pd.DataFrame({
+        "code": ["EP01", "EP99"],
+        "fastpass_booth": [False, True],
+    }).to_csv(dim / "dimentity.csv", index=False)
+
+    ph_rows = [
+        ("EP", "2026-12-26", "2026-12-26 09:00:00"),
+        ("EP", "2026-12-27", "2026-12-27 09:00:00"),
+    ]
+    if dup_parkhours:
+        ph_rows.append(("EP", "2026-12-26", "2026-12-26 09:00:00"))
+    pd.DataFrame(ph_rows, columns=["park", "date", "opening_time"]).to_csv(
+        dim / "dimparkhours.csv", index=False
+    )
+
+    # Include a duplicate operating row and a non-operating row to verify deduplication and filtering.
+    pd.DataFrame({
+        "entity_code": ["EP01", "EP01", "EP01"],
+        "park_date": ["2026-12-26", "2026-12-26", "2026-12-27"],
+        "is_operating": [True, True, False],
+    }).to_parquet(oc_dir / "operating_calendar.parquet", index=False)
+
+    pd.DataFrame({
+        "entity_code": ["EP01", "EP01", "EP99"],
+        "park_date": ["2026-12-26", "2026-12-27", "2026-12-26"],
+        "observed_at": ["2026-12-26 10:30:00", "2026-12-27 10:30:00", "2026-12-26 10:30:00"],
+        "synthetic_actual": [35.0, 40.0, 20.0],
+    }).to_parquet(synth / "EP.parquet", index=False)
+
+    pd.DataFrame({
+        "entity_code": ["EP01", "EP01"],
+        "park_date": ["2026-12-26", "2026-12-27"],
+        "observed_at": ["2026-12-26 11:00:00", "2026-12-27 11:00:00"],
+        "observed_at_ts": pd.to_datetime(["2026-12-26 11:00:00", "2026-12-27 11:00:00"]),
+        "wait_time_type": ["ACTUAL", "ACTUAL"],
+        "wait_time_minutes": [42.0, 50.0],
+    }).to_parquet(fact / "2026-12.parquet", index=False)
+
+    (state / "encoding_mappings.json").write_text(json.dumps({
+        "date_group_id": {"DEC_WEEK4_SAT": 5, "DEC_WEEK4_SUN": 6},
+        "season": {"CHRISTMAS": 3, "CHRISTMAS_PEAK": 4},
+        "season_year": {"CHRISTMAS_2026": 301, "CHRISTMAS_PEAK_2026": 302},
+    }))
+    return base
+
+
+def test_s06b_builder_rejects_duplicate_dimension_keys(tmp_path: Path) -> None:
+    from scripts.build_actuals_training_data import (
+        TrainingBuildError,
+        TrainingInputs,
+        build_actuals_training_data,
+    )
+
+    base_s = _builder_fixture(tmp_path / "dup_season", dup_season=True)
+    with pytest.raises(TrainingBuildError, match="Duplicate keys in dim_season"):
+        build_actuals_training_data(
+            LOG, TrainingInputs.under(base_s), base_s / "matched_pairs", lambda _: 2016
+        )
+
+    base_p = _builder_fixture(tmp_path / "dup_ph", dup_parkhours=True)
+    with pytest.raises(TrainingBuildError, match="Duplicate keys in dim_parkhours"):
+        build_actuals_training_data(
+            LOG, TrainingInputs.under(base_p), base_p / "matched_pairs", lambda _: 2016
+        )
+
+
+def test_s06b_builder_preserves_exact_rows_with_deduped_operating_and_parkhours(tmp_path: Path) -> None:
+    from scripts.build_actuals_training_data import (
+        TrainingInputs,
+        build_actuals_training_data,
+    )
+
+    base = _builder_fixture(tmp_path)
+    out = build_actuals_training_data(
+        LOG, TrainingInputs.under(base), base / "matched_pairs", lambda _: 2016, write_combined=True
+    )
+    assert out["rows"] == 2
+    assert out["synthetic_rows"] == 1
+    assert out["real_rows"] == 1
+
+    ep_df = pd.read_parquet(base / "matched_pairs" / "actuals_training_v2" / "EP.parquet")
+    comb_df = pd.read_parquet(base / "matched_pairs" / "actuals_training_v2.parquet")
+    assert len(ep_df) == 2
+    assert len(comb_df) == 2
+    assert ep_df["mins_since_open"].tolist() == [90, 120]
+    assert ep_df["season_year_encoded"].tolist() == [301, 301]
