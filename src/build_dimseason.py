@@ -176,6 +176,9 @@ def assign_seasons(df: pd.DataFrame, logger: logging.Logger) -> pd.DataFrame:
         df.loc[blank & matches, "season"] = label
     logger.info("Seasonal patterns applied")
 
+    christmas_season = ((month == 12) & (day == 26)) | ((month == 1) & (day >= 2) & (day <= 3))
+    df.loc[christmas_season & (df["season"] != "CHRISTMAS_PEAK"), "season"] = "CHRISTMAS"
+
     # ----- season_year -----
     year = df["year"]
     season = df["season"]

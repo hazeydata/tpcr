@@ -58,6 +58,7 @@ class TrainingInputs:
     dim_dir: Path
     encodings_path: Path
     oc_path: Path
+    season_path: Path | None = None
 
     @classmethod
     def under(cls, base: Path) -> "TrainingInputs":
@@ -131,7 +132,7 @@ def build_actuals_training_data(
         raise TrainingBuildError(f"Synthetic actuals not found: {synth_dir}")
 
     dategroupid_path = dim_dir / "dimdategroupid.csv"
-    season_path = dim_dir / "dimseason.csv"
+    season_path = inputs.season_path or dim_dir / "dimseason.csv"
     parkhours_path = dim_dir / "dimparkhours.csv"
     entity_path = dim_dir / "dimentity.csv"
 

@@ -127,6 +127,8 @@ The master orchestrator is **`scripts/run_daily_pipeline.sh`**. Here's the full 
  Step 6:  Forecast Generation  → Generate 2-year predictions at 5-minute resolution
  Step 7:  WTI Calculation      → Compute Wait Time Index per park per day
  Step 7b: Year-View Export     → Write local year-view JSON (s09b_year_view)
+
+The V4 orchestrator `pipeline/pipeline.py` runs `pipeline/steps/__init__.py` `STEP_ORDER`: s01_sync, s02_etl, s03_dimensions, s04_aggregates, s05_conversion, s06_synthetic, s06b_training_data, s07_training, s08_forecast, s09_wti, s09b_year_view, s10_accuracy, s11_deploy, s12_validate, s14_content. `s06b_training_data` rebuilds `dimension_tables/dimseason.csv` from `dimdategroupid.csv` with the current season rules, appends any new labels to `state/encoding_mappings.json`, and rebuilds `matched_pairs/actuals_training_v2/` so s07 trains on current data. It records `training_data_end_date` in its receipt, and s07 records the end date of the data it trained on in the run metrics. s08 encodes calendar labels with `state/encoding_mappings.json` and stops with an error if a label is not in that file.
  Step 7c: Year-View Publish    → Staged, off: dry run of the daily publish to hazeydata.ai (separate launchd job)
  Step 8:  Post-Pipeline        → Landing chart, deploy to hazeydata.ai, validation, API restart
 ```
@@ -208,7 +210,7 @@ The master orchestrator is **`scripts/run_daily_pipeline.sh`**. Here's the full 
 3. **`src/get_events_from_s3.py`** → Events data (holidays, special events).
 4. **`src/get_metatable_from_s3.py`** → Metadata table.
 5. **`src/build_dimdategroupid.py`** → `dimdategroupid.csv` — Assigns every date a "date group ID" like `FEB_WEEK2_TUE` or `THANKSGIVING`. This groups similar days together for modeling (a Tuesday in February 2024 behaves similarly to a Tuesday in February 2025).
-6. **`src/build_dimseason.py`** → `dimseason.csv` — Assigns every date a season (`WINTER`, `SUMMER_PEAK`, `CHRISTMAS`, `THANKSGIVING`, etc.) and a season_year (`WINTER_2026`).
+6. **`src/build_dimseason.py`** → `dimseason.csv` — Assigns every date a season (`WINTER`, `SUMMER_PEAK`, `CHRISTMAS`, `THANKSGIVING`, etc.) and a season_year (`WINTER_2026`). `CHRISTMAS_PEAK` covers Dec 27 to Jan 1. The Christmas season around it covers Dec 26 and Jan 2 to Jan 3, so Dec 26 through Jan 3 is `CHRISTMAS` or `CHRISTMAS_PEAK`. January Christmas dates use the prior year in `season_year` (Jan 3, 2027 is `CHRISTMAS_2026`).
 
 - **Output location:** `{output_base}/dimension_tables/`
 

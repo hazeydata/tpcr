@@ -33,7 +33,9 @@ except ImportError:
     xgb = None
 
 from pipeline.config import PipelineConfig
+from pipeline.core import paths
 from pipeline.core.db import read_connection
+from pipeline.core.encodings import UnmappedLabelError, load_mappings, lookup
 from pipeline.core.logging import PipelineLogger
 from pipeline.core.park_codes import PARK_TIMEZONE, entity_to_park
 from pipeline.core.validation import ValidationError, require_file
@@ -343,45 +345,37 @@ def _forecast_entity_fast(
 
 def _load_date_features(cfg: PipelineConfig, log: PipelineLogger) -> dict:
     """Load date_group_id, season, season_year encodings."""
-    dim_dir = str(cfg.dimension_dir).replace("\\", "/")
-    pairs_path = cfg.output_base / "matched_pairs" / "all_pairs_v2.parquet"
-    pairs_str = str(pairs_path).replace("\\", "/")
+    dim_dir = cfg.dimension_dir.as_posix()
+    season_path = paths.prefer_written(cfg, "dimension_tables/dimseason.csv").as_posix()
+    mappings = load_mappings(paths.encoding_mappings_path(cfg))
 
     with read_connection() as con:
-        dgid_enc = dict(con.execute(f"""
-            SELECT DISTINCT date_group_id, date_group_id_encoded
-            FROM read_parquet('{pairs_str}')
-        """).fetchdf().values)
-
-        season_enc = dict(con.execute(f"""
-            SELECT DISTINCT season, season_encoded
-            FROM read_parquet('{pairs_str}')
-        """).fetchdf().values)
-
-        sy_enc = dict(con.execute(f"""
-            SELECT DISTINCT season_year, season_year_encoded
-            FROM read_parquet('{pairs_str}')
-        """).fetchdf().values)
-
         df = con.execute(f"""
             SELECT CAST(d.park_date AS DATE) as park_date,
                    d.date_group_id, s.season, s.season_year
             FROM read_csv_auto('{dim_dir}/dimdategroupid.csv') d
-            JOIN read_csv_auto('{dim_dir}/dimseason.csv') s
+            JOIN read_csv_auto('{season_path}') s
                 ON d.park_date = s.park_date
         """).fetchdf()
 
     features = {}
+    unmapped: dict[str, set[str]] = {}
     for _, row in df.iterrows():
+        codes = {}
+        for col in ("date_group_id", "season", "season_year"):
+            code = lookup(mappings[col], row[col])
+            if code is None:
+                unmapped.setdefault(col, set()).add(str(row[col]))
+            codes[f"{col}_encoded"] = code
         park_date = pd.Timestamp(row["park_date"]).date()
         features[park_date] = {
             "date_group_id": row["date_group_id"],
-            "date_group_id_encoded": dgid_enc.get(row["date_group_id"], 0),
             "season": row["season"],
-            "season_encoded": season_enc.get(row["season"], 0),
             "season_year": row["season_year"],
-            "season_year_encoded": sy_enc.get(row["season_year"], 0),
+            **codes,
         }
+    if unmapped:
+        raise UnmappedLabelError(unmapped)
 
     log.info(f"Date features loaded: {len(features)} dates")
     return features
