@@ -249,3 +249,47 @@ def test_s06b_builder_preserves_exact_rows_with_deduped_operating_and_parkhours(
     assert len(comb_df) == 2
     assert ep_df["mins_since_open"].tolist() == [90, 120]
     assert ep_df["season_year_encoded"].tolist() == [301, 301]
+
+
+def test_winter_season_year_splits_december_from_prior_jan_feb_and_no_code_has_60d_gap() -> None:
+    days = pd.date_range("2024-01-01", "2027-12-31")
+    dg = []
+    for d in days:
+        if d.month == 12 and d.day <= 23:
+            dg.append("DEC_WEEK2_SAT")
+        elif d.month == 12 and d.day >= 24:
+            dg.append("CHRISTMAS_DAY")
+        elif d.month == 1 and d.day <= 3:
+            dg.append("NEW_YEARS_DAY")
+        elif d.month in (1, 2):
+            dg.append("JAN_WEEK2_SAT")
+        elif d.month in (3, 4):
+            dg.append("AFTER_EASTER_SAT")
+        elif d.month == 5:
+            dg.append("MAY_WEEK2_SAT")
+        elif d.month in (6, 7, 8):
+            dg.append("JUL_WEEK2_SAT")
+        else:
+            dg.append("OCT_WEEK2_SAT")
+    cal = pd.DataFrame({
+        "park_date": days.strftime("%Y-%m-%d"),
+        "date_group_id": dg,
+        "year": days.year,
+        "month": days.month,
+        "day": days.day,
+    })
+    out = assign_seasons(cal, LOG)
+    by_date = out.set_index("park_date")["season_year"].to_dict()
+    assert by_date["2026-01-15"] == "WINTER_2026"
+    assert by_date["2026-02-20"] == "WINTER_2026"
+    assert by_date["2025-12-10"] == "WINTER_2026"
+    assert by_date["2026-12-10"] == "WINTER_2027"
+    assert by_date["2026-12-22"] == "WINTER_2027"
+    assert by_date["2027-01-15"] == "WINTER_2027"
+    assert by_date["2026-12-10"] != by_date["2026-01-15"]
+
+    out["dt"] = pd.to_datetime(out["park_date"])
+    for sy, g in out.groupby("season_year"):
+        diffs = g["dt"].sort_values().diff().dt.days.dropna()
+        max_gap = int(diffs.max()) if len(diffs) else 0
+        assert max_gap <= 60, f"{sy} spans non-contiguous ranges with {max_gap}d gap"
