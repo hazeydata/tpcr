@@ -13,7 +13,7 @@ analysis.
   - READS dimension_tables/dimdategroupid.csv (park_date, date_group_id)
   - ASSIGNS season via CHRISTMAS_PEAK override, holiday patterns (with carry),
     Presidents Day + Mardi Gras combined window, then seasonal patterns
-  - ADDS season_year (season_YYYY; Jan CHRISTMAS/CHRISTMAS_PEAK use prior year)
+  - ADDS season_year (season_YYYY; Jan CHRISTMAS/CHRISTMAS_PEAK use prior year, Dec WINTER uses next year)
   - WRITES dimension_tables/dimseason.csv (park_date, season, season_year)
 
 Adapted from legacy Julia run_dimSeason.jl. Always overwrites. Depends on
@@ -176,11 +176,19 @@ def assign_seasons(df: pd.DataFrame, logger: logging.Logger) -> pd.DataFrame:
         df.loc[blank & matches, "season"] = label
     logger.info("Seasonal patterns applied")
 
+    christmas_season = ((month == 12) & (day == 26)) | ((month == 1) & (day >= 2) & (day <= 3))
+    df.loc[christmas_season & (df["season"] != "CHRISTMAS_PEAK"), "season"] = "CHRISTMAS"
+
     # ----- season_year -----
+    # Seasons that cross New Year's Day are keyed to the year holding most of
+    # their days so one season_year never spans two separate winters:
+    # - CHRISTMAS / CHRISTMAS_PEAK (Dec 23-Jan 3): Jan uses year - 1.
+    # - WINTER (Dec 1-22 + Jan 4-Feb 28/29): Dec uses year + 1.
     year = df["year"]
     season = df["season"]
     jan_christmas = (month == 1) & (season.isin(["CHRISTMAS", "CHRISTMAS_PEAK"]))
-    y = year.where(~jan_christmas, year - 1)
+    dec_winter = (month == 12) & (season == "WINTER")
+    y = year.where(~jan_christmas, year - 1).where(~dec_winter, year + 1)
     df["season_year"] = season + "_" + y.astype(int).astype(str)
     logger.info("season_year added")
     return df

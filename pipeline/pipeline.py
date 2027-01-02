@@ -148,10 +148,15 @@ def main():
 
             result = module.run(cfg, step_log)
             rows_out = result.get("rows", 0) if isinstance(result, dict) else 0
+            extra = {}
+            if isinstance(result, dict) and "training_data_end_date" in result:
+                extra["training_data_end_date"] = result["training_data_end_date"]
+            if isinstance(result, dict) and "receipt" in result and "training_data_end_date" in result["receipt"]:
+                extra["training_data_end_date"] = result["receipt"]["training_data_end_date"]
             if isinstance(result, dict) and result.get("action") == "failed":
                 metrics.fail_step(step_name, "step reported failure; see step log")
             else:
-                metrics.end_step(step_name, rows_out=rows_out)
+                metrics.end_step(step_name, rows_out=rows_out, **extra)
 
             # Update legacy pipeline_status.json
             if _HAS_PIPELINE_STATUS and not cfg.shadow:

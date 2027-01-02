@@ -45,6 +45,7 @@ df = con.execute(f"""
 ## Key Files
 
 - `pipeline/pipeline.py` — **Main pipeline entry point** (V4, runs daily at 6 AM ET)
+- `pipeline/steps/s06b_training_data.py` — Daily rebuild of dimseason, encoding mappings and `matched_pairs/actuals_training_v2`, runs before s07
 - `pipeline/steps/s07_training.py` — Per-entity XGBoost training
 - `pipeline/steps/s14_content.py` — Content generation + quality gate for tweets
 - `src/processors/encoding.py` — Label encoding

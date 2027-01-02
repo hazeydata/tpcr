@@ -202,7 +202,7 @@ python src/build_dimseason.py
 python src/build_dimseason.py --output-base "D:\Custom\Path"
 ```
 
-**What it does**: Reads `dimension_tables/dimdategroupid.csv`, assigns `season` and `season_year` from `date_group_id` patterns (CHRISTMAS_PEAK, holiday carry, Presidents+Mardi Gras combined window, AFTER_EASTER/BEFORE_EASTER, SPRING/SUMMER/AUTUMN/WINTER). Writes `dimension_tables/dimseason.csv`. Depends on dimdategroupid; run `build_dimdategroupid` first. Adapted from legacy Julia `run_dimSeason.jl`; always overwrites.
+**What it does**: Reads `dimension_tables/dimdategroupid.csv`, assigns `season` and `season_year` from `date_group_id` patterns (CHRISTMAS_PEAK for Dec 27 to Jan 1, the Christmas season for Dec 26 and Jan 2 to Jan 3, holiday carry, Presidents+Mardi Gras combined window, AFTER_EASTER/BEFORE_EASTER, SPRING/SUMMER/AUTUMN/WINTER). Writes `dimension_tables/dimseason.csv`. Depends on dimdategroupid; run `build_dimdategroupid` first. Adapted from legacy Julia `run_dimSeason.jl`; always overwrites.
 
 ### Data Cleaning
 

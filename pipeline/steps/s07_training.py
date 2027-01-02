@@ -77,6 +77,8 @@ def run(cfg: PipelineConfig, log: PipelineLogger) -> dict:
         )
 
     log.info(f"Training data: {'per-park chunks' if use_park_chunks else 'single file'}")
+    end_date = _training_data_end_date(park_files if use_park_chunks else [actuals_single])
+    log.info(f"Training data end date: {end_date}")
 
     # Scan entity counts
     with log.timed("scan entity counts"):
@@ -154,6 +156,7 @@ def run(cfg: PipelineConfig, log: PipelineLogger) -> dict:
         "successful": successful,
         "failed": failed,
         "avg_mae": round(avg_mae, 2),
+        "training_data_end_date": end_date,
     }
 
 
@@ -275,6 +278,16 @@ def _train_baseline_model(
         json.dump(metadata, f, indent=2, default=str)
 
     return {"mae": mae, "n_samples": split, "best_trees": best_trees}
+
+
+def _training_data_end_date(parquet_files: list[Path]) -> str | None:
+    ends = []
+    for path in parquet_files:
+        dates = pd.read_parquet(path, columns=["park_date"])["park_date"]
+        end = pd.to_datetime(dates, errors="coerce").max()
+        if pd.notna(end):
+            ends.append(end)
+    return max(ends).date().isoformat() if ends else None
 
 
 def _scan_entity_counts(parquet_files: list[Path]) -> dict[str, int]:
