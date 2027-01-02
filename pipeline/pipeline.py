@@ -209,6 +209,8 @@ def main() -> int:
             else:
                 rows_out = 0
                 extra = {}
+            if isinstance(result, dict) and isinstance(result.get("receipt"), dict) and "training_data_end_date" in result["receipt"]:
+                extra["training_data_end_date"] = result["receipt"]["training_data_end_date"]
             metrics.end_step(step_name, rows_out=rows_out, **extra)
 
             # Update legacy pipeline_status.json

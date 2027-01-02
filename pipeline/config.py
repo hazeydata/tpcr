@@ -33,6 +33,7 @@ class PipelineConfig:
     shadow: bool = False
     shadow_output_base: Path = field(default=None)
     prod_output_base: Path = field(default=None)  # Preserved for shadow reads
+    write_base: Path = field(default=None)
 
     # === Forecast ===
     # v3.0: 365 days (reduced from 730 to save memory during OOM era)
@@ -141,7 +142,8 @@ class PipelineConfig:
         self.forecast_dir = self.forecast_dir or base / "curves" / "forecast_parquet"
 
         # Write paths use shadow in shadow mode
-        write_base = shadow_base if self.shadow else base
+        write_base = self.write_base or (shadow_base if self.shadow else base)
+        self.write_base = write_base
         self.wti_dir = self.wti_dir or write_base / "wti"
         self.accuracy_dir = self.accuracy_dir or write_base / "accuracy"
         self.logs_dir = self.logs_dir or write_base / "logs"

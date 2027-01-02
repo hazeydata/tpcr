@@ -19,6 +19,7 @@ STEP_ORDER = [
     "s04_aggregates",
     "s05_conversion",
     "s06_synthetic",
+    "s06b_training_data",
     "s07_training",
     "s08_forecast",
     "s09_wti",
